@@ -1,10 +1,1 @@
-{
-  "installCommand": "pnpm install --frozen-lockfile --config.dangerouslyAllowAllBuilds=true",
-  "buildCommand": "",
-  "rewrites": [
-    {
-      "source": "/(.*)",
-      "destination": "/api"
-    }
-  ]
-}
+{"installCommand":"pnpm install --frozen-lockfile --config.dangerouslyAllowAllBuilds=true","buildCommand":"node -e \"process.exit(0)\"","rewrites":[{"source":"/(.*)","destination":"/api"}]}
