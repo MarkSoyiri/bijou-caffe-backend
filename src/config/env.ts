@@ -19,8 +19,12 @@ const envSchema = z.object({
   SESSION_TTL_DAYS: z.coerce.number().int().positive().max(30).default(7),
   COOKIE_SECURE: z
     .enum(["true", "false"])
-    .default("false")
-    .transform((v) => v === "true"),
+    .optional()
+    .transform((v) => {
+      if (v === "true") return true;
+      if (v === "false") return false;
+      return process.env.NODE_ENV === "production";
+    }),
   COOKIE_SAMESITE: z.enum(["lax", "strict", "none"]).default("lax"),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(900000),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(200),
@@ -43,7 +47,13 @@ let cached: Env | null = null;
 
 export function getEnv(): Env {
   if (cached) return cached;
-  const parsed = envSchema.safeParse(process.env);
+  // Accept common env name aliases used in deployment dashboards.
+  const source = {
+    ...process.env,
+    MONGODB_URI: process.env.MONGODB_URI || process.env.MONGO_URI,
+    SESSION_SECRET: process.env.SESSION_SECRET || process.env.JWT_ACCESS_SECRET,
+  };
+  const parsed = envSchema.safeParse(source);
   if (!parsed.success) {
     const issues = parsed.error.issues
       .map((i) => `${i.path.join(".")}: ${i.message}`)
