@@ -1,0 +1,52 @@
+{
+    "name": "@bijou/api",
+    "version": "0.1.0",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "dev": "tsx watch src/server.ts",
+        "build": "tsc -p tsconfig.json",
+        "start": "node dist/server.js",
+        "typecheck": "tsc -p tsconfig.json --noEmit",
+        "lint": "echo 'no lint configured for api'",
+        "test": "vitest run",
+        "test:watch": "vitest",
+        "seed:admin": "tsx src/scripts/seed-admin.ts",
+        "seed:rider": "tsx src/scripts/seed-rider.ts",
+        "seed:menu": "tsx src/scripts/seed-menu.ts",
+        "seed:bolt-menu": "tsx src/scripts/seed-bolt-menu.ts",
+        "seed:experiences": "tsx src/scripts/seed-experiences.ts",
+        "seed:example-event": "tsx src/scripts/seed-example-event.ts"
+    },
+    "dependencies": {
+        "@bijou/shared": "workspace:*",
+        "argon2": "^0.43.0",
+        "cookie-parser": "^1.4.7",
+        "cors": "^2.8.5",
+        "dotenv": "^16.5.0",
+        "express": "^5.1.0",
+        "express-rate-limit": "^7.5.0",
+        "helmet": "^8.1.0",
+        "mongoose": "^8.15.1",
+        "multer": "^2.5.0",
+        "pino": "^9.7.0",
+        "pino-http": "^10.5.0",
+        "socket.io": "^4.8.1",
+        "xlsx": "^0.18.5",
+        "zod": "^3.24.4"
+    },
+    "devDependencies": {
+        "@types/cookie-parser": "^1.4.8",
+        "@types/cors": "^2.8.18",
+        "@types/express": "^5.0.2",
+        "@types/multer": "^2.3.0",
+        "@types/node": "^22.15.29",
+        "@types/supertest": "^6.0.3",
+        "mongodb-memory-server": "^10.1.4",
+        "supertest": "^7.1.1",
+        "tsx": "^4.19.4",
+        "typescript": "^5.8.3",
+        "vitest": "^3.1.4"
+    },
+    "packageManager": "pnpm@11.5.3"
+}

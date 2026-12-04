@@ -1,0 +1,9 @@
+﻿packages:
+  - "packages/*"
+
+onlyBuiltDependencies:
+  - argon2
+  - esbuild
+  - mongodb-memory-server
+  - sharp
+  - unrs-resolver

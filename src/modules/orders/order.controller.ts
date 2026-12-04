@@ -1,0 +1,129 @@
+import type { Request, Response } from "express";
+import {
+  adminOrderQuerySchema,
+  createCheckoutSchema,
+  guestOrderLookupSchema,
+  updateOrderStatusSchema,
+  verifyPaymentQuerySchema,
+} from "@bijou/shared";
+import { asyncHandler } from "../../utils/async-handler.js";
+import { badRequest, unauthorized } from "../../utils/errors.js";
+import { ok } from "../../utils/response.js";
+import * as svc from "./order.service.js";
+import { verifyWebhookSignature } from "../payments/paystack.service.js";
+import { recordAudit } from "../audit/audit.service.js";
+
+export const createCheckout = asyncHandler(async (req: Request, res: Response) => {
+  const parsed = createCheckoutSchema.safeParse(req.body);
+  if (!parsed.success) throw badRequest("Invalid checkout payload", parsed.error.issues);
+  const userId = req.authUser?.id ?? null;
+  const data = await svc.createCheckout(parsed.data, userId);
+  return ok(res, data, 201);
+});
+
+export const verifyPayment = asyncHandler(async (req: Request, res: Response) => {
+  const parsed = verifyPaymentQuerySchema.safeParse(req.query);
+  if (!parsed.success) throw badRequest("Invalid payment reference", parsed.error.issues);
+  const data = await svc.applyPaymentVerification(parsed.data.reference);
+  return ok(res, data);
+});
+
+export const paystackWebhook = asyncHandler(async (req: Request, res: Response) => {
+  const signature = req.headers["x-paystack-signature"];
+  const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from(JSON.stringify(req.body ?? {}));
+  const valid = verifyWebhookSignature(rawBody, typeof signature === "string" ? signature : undefined);
+  if (!valid) throw badRequest("Invalid webhook signature");
+
+  const payload = JSON.parse(rawBody.toString("utf8"));
+  await svc.handlePaystackWebhook(payload);
+  return res.status(200).json({ received: true });
+});
+
+export const getMyOrders = asyncHandler(async (req: Request, res: Response) => {
+  if (!req.authUser) throw unauthorized();
+  const data = await svc.getMyOrders(req.authUser.id);
+  return ok(res, data);
+});
+
+export const getOrderByReference = asyncHandler(async (req: Request, res: Response) => {
+  const reference = String(req.params.reference || "");
+  if (!reference) throw badRequest("Order reference is required");
+  const data = await svc.getOrderByReference(reference);
+  // Only owner or privileged roles can fetch full order here
+  const user = req.authUser;
+  if (user) {
+    const isOwner = data.order.userId === user.id;
+    const isPrivileged = ["ADMIN", "MANAGER", "KITCHEN_STAFF"].includes(user.role);
+    if (isOwner || isPrivileged) return ok(res, data);
+  }
+  // For non-owner, return tracking-safe data
+  const tracking = await svc.getOrderTracking(reference, user ? { id: user.id, role: user.role } : null);
+  return ok(res, { tracking: tracking.tracking, canViewFull: false });
+});
+
+export const getTracking = asyncHandler(async (req: Request, res: Response) => {
+  const reference = String(req.params.reference || "");
+  if (!reference) throw badRequest("Order reference is required");
+  const user = req.authUser ? { id: req.authUser.id, role: req.authUser.role } : null;
+  const guestPhone = typeof req.query.phone === "string" ? req.query.phone : undefined;
+  const data = await svc.getOrderTracking(reference, user, guestPhone);
+  return ok(res, data);
+});
+
+export const adminListOrders = asyncHandler(async (req: Request, res: Response) => {
+  const parsed = adminOrderQuerySchema.safeParse(req.query);
+  if (!parsed.success) throw badRequest("Invalid query", parsed.error.issues);
+  const data = await svc.adminListOrders(parsed.data);
+  return ok(res, data);
+});
+
+export const adminGetOrder = asyncHandler(async (req: Request, res: Response) => {
+  const reference = String(req.params.reference || "");
+  if (!reference) throw badRequest("Order reference is required");
+  const data = await svc.adminGetOrder(reference);
+  return ok(res, data);
+});
+
+export const adminUpdateOrderStatus = asyncHandler(async (req: Request, res: Response) => {
+  if (!req.authUser) throw unauthorized();
+  const reference = String(req.params.reference || "");
+  if (!reference) throw badRequest("Order reference is required");
+  const parsed = updateOrderStatusSchema.safeParse(req.body);
+  if (!parsed.success) throw badRequest("Invalid status update", parsed.error.issues);
+  const data = await svc.updateOrderStatus(reference, parsed.data.status as any, { id: req.authUser.id, role: req.authUser.role }, parsed.data.note);
+  await recordAudit({ actor: req.authUser as any, action: "ORDER_STATUS_UPDATE", resourceType: "Order", resourceId: reference, reason: parsed.data.note || null, after: { status: parsed.data.status } as any });
+  return ok(res, data);
+});
+
+export const adminUpdateOrderNotes = asyncHandler(async (req: Request, res: Response) => {
+  if (!req.authUser) throw unauthorized();
+  const reference = String(req.params.reference || "");
+  if (!reference) throw badRequest("Order reference is required");
+  const internalNotes = typeof req.body?.internalNotes === "string" ? req.body.internalNotes : req.body?.internalNotes === null ? null : undefined;
+  if (internalNotes === undefined) throw badRequest("internalNotes must be a string or null");
+  const data = await svc.adminUpdateOrderNotes(reference, internalNotes, req.authUser as any);
+  await recordAudit({ actor: req.authUser as any, action: "ORDER_NOTES_UPDATE", resourceType: "Order", resourceId: reference, after: { internalNotes } as any });
+  return ok(res, data);
+});
+
+export const kitchenUpdateOrderStatus = asyncHandler(async (req: Request, res: Response) => {
+  if (!req.authUser) throw unauthorized();
+  const reference = String(req.params.reference || "");
+  if (!reference) throw badRequest("Order reference is required");
+  const parsed = updateOrderStatusSchema.safeParse(req.body);
+  if (!parsed.success) throw badRequest("Invalid status update", parsed.error.issues);
+  const data = await svc.kitchenUpdateOrderStatus(reference, parsed.data.status as any, { id: req.authUser.id, role: req.authUser.role }, parsed.data.note);
+  return ok(res, data);
+});
+
+export const kitchenListOrders = asyncHandler(async (_req: Request, res: Response) => {
+  const data = await svc.kitchenListOrders();
+  return ok(res, data);
+});
+
+export const adminDashboardStats = asyncHandler(async (req: Request, res: Response) => {
+  const from = typeof req.query.from === "string" ? req.query.from : undefined;
+  const to = typeof req.query.to === "string" ? req.query.to : undefined;
+  const data = await svc.getAdminDashboardStats(from, to);
+  return ok(res, data);
+});
