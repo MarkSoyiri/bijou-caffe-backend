@@ -444,7 +444,8 @@ function allocatePromotionDiscount(pricedItems: Array<any>, promo: any, discount
   return raw;
 }
 
-export async function createCheckout(input: CreateCheckoutInput, userId?: string | null): Promise<CheckoutInitResponse> {
+export async function createCheckout(input: CreateCheckoutInput, userId: string): Promise<CheckoutInitResponse> {
+  if (!userId) throw forbidden("Authentication required");
   const env = getEnv();
   const now = new Date();
 
@@ -887,16 +888,13 @@ export async function applyPaymentVerification(reference: string) {
   return { order: mapOrder(order), verified: nextPaymentStatus === PAYMENT_STATUSES.SUCCESS };
 }
 
-export async function retryOrderPayment(reference: string, actor?: { userId?: string | null; guestPhone?: string | null }) {
+export async function retryOrderPayment(reference: string, actor: { userId: string }) {
+  if (!actor?.userId) throw forbidden("Authentication required");
   const order = await OrderModel.findOne({ reference });
   if (!order) throw notFound("Order not found");
 
-  const isOwner = !!actor?.userId && order.userId?.toString() === actor.userId;
-  const isGuestOrder = !order.userId;
-  const guestPhone = String(actor?.guestPhone || "").replace(/\s+/g, "");
-  const orderPhone = String(order.customer.phone || "").replace(/\s+/g, "");
-  const guestMatches = isGuestOrder && !!guestPhone && guestPhone === orderPhone;
-  if (!isOwner && !guestMatches) {
+  const isOwner = order.userId?.toString() === actor.userId;
+  if (!isOwner) {
     throw forbidden("You do not have access to retry payment for this order");
   }
 
@@ -1008,8 +1006,8 @@ export async function retryOrderPayment(reference: string, actor?: { userId?: st
   order.statusHistory.push({
     status: order.orderStatus,
     note: "Payment retry initialized",
-    actorRole: actor?.userId ? ROLES.CUSTOMER : "GUEST",
-    actorId: (actor?.userId as any) || null,
+    actorRole: ROLES.CUSTOMER,
+    actorId: actor.userId as any,
     createdAt: now,
   });
   await order.save();

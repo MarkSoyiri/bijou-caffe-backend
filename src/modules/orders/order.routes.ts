@@ -4,9 +4,9 @@ import * as controller from "./order.controller.js";
 
 export const orderRouter = Router();
 
-orderRouter.post("/checkout", optionalAuthenticate, controller.createCheckout);
+orderRouter.post("/checkout", authenticate, controller.createCheckout);
 orderRouter.get("/verify", optionalAuthenticate, controller.verifyPayment);
 orderRouter.get("/my", authenticate, controller.getMyOrders);
 orderRouter.get("/tracking/:reference", optionalAuthenticate, controller.getTracking);
-orderRouter.post("/:reference/retry-payment", optionalAuthenticate, controller.retryPayment);
+orderRouter.post("/:reference/retry-payment", authenticate, controller.retryPayment);
 orderRouter.get("/:reference", optionalAuthenticate, controller.getOrderByReference);

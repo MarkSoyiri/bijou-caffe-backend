@@ -14,10 +14,10 @@ import { verifyWebhookSignature } from "../payments/paystack.service.js";
 import { recordAudit } from "../audit/audit.service.js";
 
 export const createCheckout = asyncHandler(async (req: Request, res: Response) => {
+  if (!req.authUser) throw unauthorized();
   const parsed = createCheckoutSchema.safeParse(req.body);
   if (!parsed.success) throw badRequest("Invalid checkout payload", parsed.error.issues);
-  const userId = req.authUser?.id ?? null;
-  const data = await svc.createCheckout(parsed.data, userId);
+  const data = await svc.createCheckout(parsed.data, req.authUser.id);
   return ok(res, data, 201);
 });
 
@@ -29,13 +29,13 @@ export const verifyPayment = asyncHandler(async (req: Request, res: Response) =>
 });
 
 export const retryPayment = asyncHandler(async (req: Request, res: Response) => {
+  if (!req.authUser) throw unauthorized();
   const reference = String(req.params.reference || "");
   if (!reference) throw badRequest("Order reference is required");
   const parsed = retryPaymentSchema.safeParse(req.body ?? {});
   if (!parsed.success) throw badRequest("Invalid retry request", parsed.error.issues);
   const data = await svc.retryOrderPayment(reference, {
-    userId: req.authUser?.id ?? null,
-    guestPhone: parsed.data.phone,
+    userId: req.authUser.id,
   });
   return ok(res, data);
 });
