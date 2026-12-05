@@ -12,7 +12,7 @@ async function main() {
       description: "Your Tuesdays just got tastier. Join us for our special taco experience at Bijou Caffe.",
       fullDescription: "Your Tuesdays just got tastier. Join us for our special taco experience at Bijou Caffe.",
       category: "Food & Dining",
-      image: "/media/tacotuesday_promo.jpg",
+      image: "https://res.cloudinary.com/cubiglnr/image/upload/v1796437996/bijou-caffe/site-media/tacotuesday-promo.jpg",
       images: [],
       enabled: true,
       status: "PUBLISHED",
