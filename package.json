@@ -20,7 +20,7 @@
         "media:upload-cloudinary": "tsx src/scripts/upload-media-to-cloudinary.ts"
     },
     "dependencies": {
-        "@bijou/shared": "workspace:*",
+        "@bijou/shared": "file:packages/shared",
         "argon2": "^0.43.0",
         "cloudinary": "^2.11.0",
         "cookie-parser": "^1.4.7",
