@@ -46,7 +46,11 @@ export function createApp() {
   );
 
   const uploadDir = getUploadDir();
-  fs.mkdirSync(uploadDir, { recursive: true });
+  try {
+    fs.mkdirSync(uploadDir, { recursive: true });
+  } catch {
+    // Serverless/read-only filesystems (e.g. Vercel) may not allow this path.
+  }
   app.use("/uploads", express.static(uploadDir));
 
   const generalLimiter = rateLimit({

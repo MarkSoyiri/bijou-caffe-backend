@@ -22,9 +22,10 @@ export interface StoredMedia {
 
 function resolveUploadDir() {
   const env = getEnv();
-  return path.isAbsolute(env.MEDIA_LOCAL_DIR)
-    ? env.MEDIA_LOCAL_DIR
-    : path.resolve(process.cwd(), env.MEDIA_LOCAL_DIR);
+  if (path.isAbsolute(env.MEDIA_LOCAL_DIR)) return env.MEDIA_LOCAL_DIR;
+  // Vercel/serverless runtimes have a read-only project filesystem; /tmp is writable.
+  if (process.env.VERCEL) return path.join("/tmp", env.MEDIA_LOCAL_DIR);
+  return path.resolve(process.cwd(), env.MEDIA_LOCAL_DIR);
 }
 
 function extFromName(name: string) {
