@@ -2,7 +2,7 @@ import type { Request, Response } from "express";
 import {
   adminOrderQuerySchema,
   createCheckoutSchema,
-  guestOrderLookupSchema,
+  retryPaymentSchema,
   updateOrderStatusSchema,
   verifyPaymentQuerySchema,
 } from "@bijou/shared";
@@ -25,6 +25,18 @@ export const verifyPayment = asyncHandler(async (req: Request, res: Response) =>
   const parsed = verifyPaymentQuerySchema.safeParse(req.query);
   if (!parsed.success) throw badRequest("Invalid payment reference", parsed.error.issues);
   const data = await svc.applyPaymentVerification(parsed.data.reference);
+  return ok(res, data);
+});
+
+export const retryPayment = asyncHandler(async (req: Request, res: Response) => {
+  const reference = String(req.params.reference || "");
+  if (!reference) throw badRequest("Order reference is required");
+  const parsed = retryPaymentSchema.safeParse(req.body ?? {});
+  if (!parsed.success) throw badRequest("Invalid retry request", parsed.error.issues);
+  const data = await svc.retryOrderPayment(reference, {
+    userId: req.authUser?.id ?? null,
+    guestPhone: parsed.data.phone,
+  });
   return ok(res, data);
 });
 
@@ -125,5 +137,12 @@ export const adminDashboardStats = asyncHandler(async (req: Request, res: Respon
   const from = typeof req.query.from === "string" ? req.query.from : undefined;
   const to = typeof req.query.to === "string" ? req.query.to : undefined;
   const data = await svc.getAdminDashboardStats(from, to);
+  return ok(res, data);
+});
+
+export const reconcileStalePayments = asyncHandler(async (req: Request, res: Response) => {
+  const olderThanMinutes = typeof req.body?.olderThanMinutes === "number" ? req.body.olderThanMinutes : undefined;
+  const limit = typeof req.body?.limit === "number" ? req.body.limit : undefined;
+  const data = await svc.reconcileStalePendingPayments({ olderThanMinutes, limit });
   return ok(res, data);
 });

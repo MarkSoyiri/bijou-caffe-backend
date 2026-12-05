@@ -542,7 +542,7 @@ export async function finalizePromotionForPaymentReference(paymentReference: str
   return PromotionRedemptionModel.findById(redemption._id);
 }
 
-export async function releasePromotionForPaymentReference(paymentReference: string, reason: "PAYMENT_FAILED" | "PAYMENT_ABANDONED" | "CHECKOUT_FAILED" | "RESERVATION_EXPIRED" = "PAYMENT_FAILED", now = new Date()) {
+export async function releasePromotionForPaymentReference(paymentReference: string, reason: "PAYMENT_FAILED" | "PAYMENT_ABANDONED" | "CHECKOUT_FAILED" | "RESERVATION_EXPIRED" | "RETRY_REPLACED" | "RETRY_INIT_FAILED" = "PAYMENT_FAILED", now = new Date()) {
   const redemption = await PromotionRedemptionModel.findOne({ paymentReference, status: "RESERVED" });
   if (!redemption) return null;
   redemption.status = reason === "PAYMENT_FAILED" ? "FAILED" : "RELEASED";

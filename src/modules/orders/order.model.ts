@@ -67,6 +67,25 @@ export interface PaymentRefundDoc {
   createdBy: Types.ObjectId | null;
 }
 
+export interface PaymentAttemptDoc {
+  provider: "PAYSTACK";
+  method: string | null;
+  channel: string | null;
+  reference: string;
+  status: PaymentStatus;
+  amountPesewas: number;
+  currency: "GHS";
+  initializedAt: Date | null;
+  verifiedAt: Date | null;
+  paidAt: Date | null;
+  paystackTransactionId: string | null;
+  authorizationUrl: string | null;
+  accessCode: string | null;
+  failureReason: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 export interface PaymentDoc {
   provider: "PAYSTACK";
   method: string | null;
@@ -81,6 +100,7 @@ export interface PaymentDoc {
   accessCode: string | null;
   lastVerifiedAt: Date | null;
   refunds?: PaymentRefundDoc[];
+  attempts?: PaymentAttemptDoc[];
 }
 
 export interface OrderPromotionDoc {
@@ -214,6 +234,26 @@ const promotionSchema = new Schema<OrderPromotionDoc>(
   { _id: false },
 );
 
+const paymentAttemptSchema = new Schema<PaymentAttemptDoc>(
+  {
+    provider: { type: String, enum: ["PAYSTACK"], required: true, default: "PAYSTACK" },
+    method: { type: String, default: null },
+    channel: { type: String, default: null },
+    reference: { type: String, required: true },
+    status: { type: String, enum: Object.values(PAYMENT_STATUSES), required: true, default: PAYMENT_STATUSES.PENDING },
+    amountPesewas: { type: Number, required: true, min: 0 },
+    currency: { type: String, enum: ["GHS"], required: true, default: "GHS" },
+    initializedAt: { type: Date, default: null },
+    verifiedAt: { type: Date, default: null },
+    paidAt: { type: Date, default: null },
+    paystackTransactionId: { type: String, default: null },
+    authorizationUrl: { type: String, default: null },
+    accessCode: { type: String, default: null },
+    failureReason: { type: String, default: null },
+  },
+  { _id: false, timestamps: true },
+);
+
 const paymentSchema = new Schema<PaymentDoc>(
   {
     provider: { type: String, enum: ["PAYSTACK"], required: true, default: "PAYSTACK" },
@@ -229,6 +269,7 @@ const paymentSchema = new Schema<PaymentDoc>(
     accessCode: { type: String, default: null },
     lastVerifiedAt: { type: Date, default: null },
     refunds: { type: [paymentRefundSchema], default: [] },
+    attempts: { type: [paymentAttemptSchema], default: [] },
   },
   { _id: false },
 );
@@ -264,6 +305,7 @@ const orderSchema = new Schema<OrderDoc>(
 );
 
 orderSchema.index({ "payment.reference": 1 }, { unique: true });
+orderSchema.index({ "payment.attempts.reference": 1 });
 orderSchema.index({ createdAt: -1 });
 orderSchema.index({ "customer.phone": 1 });
 

@@ -107,6 +107,22 @@ function mapOrder(doc: OrderDocument, deliveryInfo?: any): Order {
         createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : new Date().toISOString(),
         createdBy: r.createdBy ? r.createdBy.toString() : null,
       })),
+      attempts: (doc.payment.attempts ?? []).map((a: any) => ({
+        provider: a.provider,
+        method: a.method ?? null,
+        channel: a.channel ?? null,
+        reference: a.reference,
+        status: a.status,
+        amountPesewas: a.amountPesewas,
+        currency: a.currency,
+        createdAt: a.createdAt ? new Date(a.createdAt).toISOString() : (a.initializedAt ? new Date(a.initializedAt).toISOString() : new Date().toISOString()),
+        initializedAt: a.initializedAt ? new Date(a.initializedAt).toISOString() : null,
+        verifiedAt: a.verifiedAt ? new Date(a.verifiedAt).toISOString() : null,
+        paidAt: a.paidAt ? new Date(a.paidAt).toISOString() : null,
+        paystackTransactionId: a.paystackTransactionId ?? null,
+        authorizationUrl: a.authorizationUrl ?? null,
+        failureReason: a.failureReason ?? null,
+      })),
     },
     orderStatus: doc.orderStatus,
     statusHistory: doc.statusHistory.map((h) => ({
@@ -190,6 +206,38 @@ function makeReference() {
 
 function makePaymentReference(orderReference: string) {
   return `PAY-${orderReference}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+}
+
+function getPaymentFailureReason(status: PaymentStatus, gatewayResponse?: string | null) {
+  if (status === PAYMENT_STATUSES.ABANDONED) return "Payment was not completed.";
+  if (status === PAYMENT_STATUSES.FAILED) return gatewayResponse?.trim() || "Payment failed.";
+  return null;
+}
+
+function syncCurrentPaymentFromAttempt(order: OrderDocument, attempt: any) {
+  order.payment.provider = "PAYSTACK";
+  order.payment.reference = attempt.reference;
+  order.payment.status = attempt.status;
+  order.payment.amountPesewas = attempt.amountPesewas;
+  order.payment.currency = attempt.currency || "GHS";
+  order.payment.method = attempt.method ?? null;
+  order.payment.channel = attempt.channel ?? null;
+  order.payment.paidAt = attempt.paidAt ?? null;
+  order.payment.paystackTransactionId = attempt.paystackTransactionId ?? null;
+  order.payment.authorizationUrl = attempt.authorizationUrl ?? null;
+  order.payment.accessCode = attempt.accessCode ?? null;
+  order.payment.lastVerifiedAt = attempt.verifiedAt ?? order.payment.lastVerifiedAt ?? null;
+}
+
+function findAttemptByReference(order: OrderDocument, reference: string) {
+  const attempts = (order.payment.attempts ?? []) as any[];
+  return attempts.find((a) => a.reference === reference) ?? null;
+}
+
+async function findOrderByAnyPaymentReference(reference: string) {
+  return OrderModel.findOne({
+    $or: [{ "payment.reference": reference }, { "payment.attempts.reference": reference }],
+  });
 }
 
 function isEventActiveToday(event: any, now = new Date()): boolean {
@@ -515,6 +563,23 @@ export async function createCheckout(input: CreateCheckoutInput, userId?: string
   const paystackEmail = email || `orders+${paymentReference.toLowerCase()}@bijoucaffe.com`;
   const callbackUrl = `${env.APP_BASE_URL.replace(/\/$/, "")}/checkout/verify?reference=${encodeURIComponent(paymentReference)}`;
 
+  const initialAttempt = {
+    provider: "PAYSTACK" as const,
+    method: null,
+    channel: null,
+    reference: paymentReference,
+    status: PAYMENT_STATUSES.PENDING,
+    amountPesewas: totalPesewas,
+    currency: "GHS" as const,
+    initializedAt: now,
+    verifiedAt: null,
+    paidAt: null,
+    paystackTransactionId: null,
+    authorizationUrl: null,
+    accessCode: null,
+    failureReason: null,
+  };
+
   const doc = await OrderModel.create({
     reference: orderReference,
     userId: userId || null,
@@ -563,6 +628,7 @@ export async function createCheckout(input: CreateCheckoutInput, userId?: string
       accessCode: null,
       lastVerifiedAt: null,
       refunds: [],
+      attempts: [initialAttempt],
     },
     orderStatus: initialStatus,
     statusHistory,
@@ -607,9 +673,19 @@ export async function createCheckout(input: CreateCheckoutInput, userId?: string
       },
     });
 
+    const attempt = findAttemptByReference(doc, paymentReference);
+    if (attempt) {
+      attempt.reference = init.reference;
+      attempt.authorizationUrl = init.authorizationUrl;
+      attempt.accessCode = init.accessCode;
+      attempt.status = PAYMENT_STATUSES.PENDING;
+      attempt.initializedAt = now;
+      attempt.failureReason = null;
+    }
     doc.payment.reference = init.reference;
     doc.payment.authorizationUrl = init.authorizationUrl;
     doc.payment.accessCode = init.accessCode;
+    doc.payment.status = PAYMENT_STATUSES.PENDING;
     await doc.save();
 
     await emitOrderNotification("ORDER_RECEIVED", {
@@ -628,7 +704,14 @@ export async function createCheckout(input: CreateCheckoutInput, userId?: string
     if (promotionReserved) {
       try { await releasePromotionForPaymentReference(paymentReference, "CHECKOUT_FAILED"); } catch { /* best effort */ }
     }
+    const attempt = findAttemptByReference(doc, paymentReference);
+    if (attempt) {
+      attempt.status = PAYMENT_STATUSES.FAILED;
+      attempt.failureReason = err instanceof Error ? err.message : "Payment initialization failed";
+      attempt.verifiedAt = new Date();
+    }
     doc.payment.status = PAYMENT_STATUSES.FAILED;
+    syncCurrentPaymentFromAttempt(doc, attempt || { reference: paymentReference, status: PAYMENT_STATUSES.FAILED, amountPesewas: totalPesewas, currency: "GHS", method: null, channel: null, paidAt: null, paystackTransactionId: null, authorizationUrl: null, accessCode: null, verifiedAt: new Date() });
     doc.statusHistory.push({
       status: doc.orderStatus,
       note: "Payment initialization failed",
@@ -662,7 +745,7 @@ function orderStatusForPayment(paymentStatus: PaymentStatus, current: OrderStatu
 }
 
 export async function applyPaymentVerification(reference: string) {
-  const order = await OrderModel.findOne({ "payment.reference": reference });
+  const order = await findOrderByAnyPaymentReference(reference);
   if (!order) throw notFound("Order not found for payment reference");
 
   const verification = await verifyTransaction(reference);
@@ -672,27 +755,100 @@ export async function applyPaymentVerification(reference: string) {
   }
 
   const nextPaymentStatus = paymentStatusFromPaystack(verification.status);
-  const alreadySuccess = order.payment.status === PAYMENT_STATUSES.SUCCESS;
+  const verifiedAt = new Date();
+  const attempt = findAttemptByReference(order, reference);
+  const isCurrentReference = order.payment.reference === reference;
+  const orderAlreadyPaid = order.payment.status === PAYMENT_STATUSES.SUCCESS;
 
-  // Idempotent: never downgrade a successful payment
-  if (alreadySuccess) {
-    order.payment.lastVerifiedAt = new Date();
-    if (!order.payment.paystackTransactionId && verification.transactionId) {
-      order.payment.paystackTransactionId = verification.transactionId;
+  // Never downgrade a successful order because an older/other attempt failed/abandoned/pending.
+  if (orderAlreadyPaid && nextPaymentStatus !== PAYMENT_STATUSES.SUCCESS) {
+    if (attempt) {
+      attempt.verifiedAt = verifiedAt;
+      if (!attempt.paystackTransactionId && verification.transactionId) attempt.paystackTransactionId = verification.transactionId;
+      if (!attempt.channel) attempt.channel = verification.channel ?? verification.authorization?.channel ?? null;
+      if (!attempt.method) attempt.method = verification.channel ?? null;
+      if (attempt.status === PAYMENT_STATUSES.PENDING) {
+        attempt.status = nextPaymentStatus;
+        attempt.failureReason = getPaymentFailureReason(nextPaymentStatus, verification.gatewayResponse);
+      }
     }
+    order.payment.lastVerifiedAt = verifiedAt;
+    await order.save();
+    return { order: mapOrder(order), verified: true };
+  }
+
+  // Idempotent success replay.
+  if (orderAlreadyPaid && nextPaymentStatus === PAYMENT_STATUSES.SUCCESS) {
+    if (attempt) {
+      attempt.status = PAYMENT_STATUSES.SUCCESS;
+      attempt.verifiedAt = verifiedAt;
+      attempt.paidAt = attempt.paidAt ?? (verification.paidAt ? new Date(verification.paidAt) : order.payment.paidAt ?? verifiedAt);
+      attempt.channel = verification.channel ?? verification.authorization?.channel ?? attempt.channel ?? null;
+      attempt.method = verification.channel ?? attempt.method ?? null;
+      attempt.paystackTransactionId = verification.transactionId ?? attempt.paystackTransactionId ?? null;
+      attempt.failureReason = null;
+    }
+    order.payment.lastVerifiedAt = verifiedAt;
+    if (!order.payment.paystackTransactionId && verification.transactionId) order.payment.paystackTransactionId = verification.transactionId;
+    syncCurrentPaymentFromAttempt(order, attempt || { ...order.payment, reference, status: PAYMENT_STATUSES.SUCCESS, verifiedAt, paidAt: order.payment.paidAt ?? verifiedAt });
     await order.save();
     try { await finalizePromotionForPaymentReference(reference); } catch { /* best effort */ }
     return { order: mapOrder(order), verified: true };
   }
 
-  order.payment.status = nextPaymentStatus;
-  order.payment.channel = verification.channel ?? verification.authorization?.channel ?? order.payment.channel;
-  order.payment.method = verification.channel ?? order.payment.method;
-  order.payment.paystackTransactionId = verification.transactionId ?? order.payment.paystackTransactionId;
-  order.payment.lastVerifiedAt = new Date();
+  // Update the matching attempt.
+  if (attempt) {
+    // Don't downgrade a successful attempt record.
+    if (attempt.status !== PAYMENT_STATUSES.SUCCESS) {
+      attempt.status = nextPaymentStatus;
+      attempt.failureReason = getPaymentFailureReason(nextPaymentStatus, verification.gatewayResponse);
+    }
+    attempt.verifiedAt = verifiedAt;
+    attempt.channel = verification.channel ?? verification.authorization?.channel ?? attempt.channel ?? null;
+    attempt.method = verification.channel ?? attempt.method ?? null;
+    attempt.paystackTransactionId = verification.transactionId ?? attempt.paystackTransactionId ?? null;
+    if (nextPaymentStatus === PAYMENT_STATUSES.SUCCESS) {
+      attempt.paidAt = verification.paidAt ? new Date(verification.paidAt) : (attempt.paidAt ?? verifiedAt);
+      attempt.failureReason = null;
+    }
+  }
+
+  // If this is an old attempt (not current) and it's not a success, record it but don't disturb current pending retry.
+  if (!isCurrentReference && nextPaymentStatus !== PAYMENT_STATUSES.SUCCESS) {
+    order.payment.lastVerifiedAt = verifiedAt;
+    // If current attempt has no explicit status history for this old ref, keep quiet except attempt record.
+    await order.save();
+    if (nextPaymentStatus === PAYMENT_STATUSES.FAILED) {
+      try { await releasePromotionForPaymentReference(reference, "PAYMENT_FAILED"); } catch { /* best effort */ }
+    } else if (nextPaymentStatus === PAYMENT_STATUSES.ABANDONED) {
+      try { await releasePromotionForPaymentReference(reference, "PAYMENT_ABANDONED"); } catch { /* best effort */ }
+    }
+    return { order: mapOrder(order), verified: false };
+  }
+
+  // Apply to current order payment state (current attempt, or a successful older attempt).
+  const effectiveAttempt = attempt || {
+    provider: "PAYSTACK",
+    reference,
+    status: nextPaymentStatus,
+    amountPesewas: order.totalPesewas,
+    currency: "GHS",
+    method: verification.channel ?? null,
+    channel: verification.channel ?? verification.authorization?.channel ?? null,
+    paystackTransactionId: verification.transactionId ?? null,
+    authorizationUrl: order.payment.authorizationUrl ?? null,
+    accessCode: order.payment.accessCode ?? null,
+    verifiedAt,
+    paidAt: nextPaymentStatus === PAYMENT_STATUSES.SUCCESS ? (verification.paidAt ? new Date(verification.paidAt) : verifiedAt) : null,
+    initializedAt: null,
+    failureReason: getPaymentFailureReason(nextPaymentStatus, verification.gatewayResponse),
+  };
 
   if (nextPaymentStatus === PAYMENT_STATUSES.SUCCESS) {
-    order.payment.paidAt = verification.paidAt ? new Date(verification.paidAt) : new Date();
+    syncCurrentPaymentFromAttempt(order, effectiveAttempt);
+    order.payment.status = PAYMENT_STATUSES.SUCCESS;
+    order.payment.paidAt = verification.paidAt ? new Date(verification.paidAt) : (order.payment.paidAt ?? verifiedAt);
+    order.payment.lastVerifiedAt = verifiedAt;
     if (order.orderStatus === ORDER_STATUSES.PENDING_PAYMENT) {
       order.orderStatus = ORDER_STATUSES.AWAITING_CONFIRMATION;
       order.statusHistory.push({
@@ -700,25 +856,23 @@ export async function applyPaymentVerification(reference: string) {
         note: "Payment verified via Paystack",
         actorRole: "SYSTEM",
         actorId: null as any,
-        createdAt: new Date(),
+        createdAt: verifiedAt,
       });
     }
-  } else if (nextPaymentStatus === PAYMENT_STATUSES.FAILED) {
-    order.statusHistory.push({
-      status: order.orderStatus,
-      note: "Payment failed",
-      actorRole: "SYSTEM",
-      actorId: null as any,
-      createdAt: new Date(),
-    });
-  } else if (nextPaymentStatus === PAYMENT_STATUSES.ABANDONED) {
-    order.statusHistory.push({
-      status: order.orderStatus,
-      note: "Payment abandoned",
-      actorRole: "SYSTEM",
-      actorId: null as any,
-      createdAt: new Date(),
-    });
+  } else {
+    // Only update current payment status when this is the current attempt.
+    if (isCurrentReference) {
+      syncCurrentPaymentFromAttempt(order, effectiveAttempt);
+      order.payment.status = nextPaymentStatus;
+      order.payment.lastVerifiedAt = verifiedAt;
+      if (nextPaymentStatus === PAYMENT_STATUSES.FAILED) {
+        order.statusHistory.push({ status: order.orderStatus, note: "Payment failed", actorRole: "SYSTEM", actorId: null as any, createdAt: verifiedAt });
+      } else if (nextPaymentStatus === PAYMENT_STATUSES.ABANDONED) {
+        order.statusHistory.push({ status: order.orderStatus, note: "Payment abandoned", actorRole: "SYSTEM", actorId: null as any, createdAt: verifiedAt });
+      }
+    } else {
+      order.payment.lastVerifiedAt = verifiedAt;
+    }
   }
 
   await order.save();
@@ -733,42 +887,229 @@ export async function applyPaymentVerification(reference: string) {
   return { order: mapOrder(order), verified: nextPaymentStatus === PAYMENT_STATUSES.SUCCESS };
 }
 
+export async function retryOrderPayment(reference: string, actor?: { userId?: string | null; guestPhone?: string | null }) {
+  const order = await OrderModel.findOne({ reference });
+  if (!order) throw notFound("Order not found");
+
+  const isOwner = !!actor?.userId && order.userId?.toString() === actor.userId;
+  const isGuestOrder = !order.userId;
+  const guestPhone = String(actor?.guestPhone || "").replace(/\s+/g, "");
+  const orderPhone = String(order.customer.phone || "").replace(/\s+/g, "");
+  const guestMatches = isGuestOrder && !!guestPhone && guestPhone === orderPhone;
+  if (!isOwner && !guestMatches) {
+    throw forbidden("You do not have access to retry payment for this order");
+  }
+
+  if (order.payment.status === PAYMENT_STATUSES.SUCCESS) {
+    throw conflict("This order has already been paid");
+  }
+  if (order.orderStatus === ORDER_STATUSES.CANCELLED || order.orderStatus === ORDER_STATUSES.COMPLETED || order.orderStatus === ORDER_STATUSES.DELIVERED || order.orderStatus === ORDER_STATUSES.CUSTOMER_COLLECTED) {
+    throw conflict("This order is no longer eligible for payment");
+  }
+  if (order.orderStatus !== ORDER_STATUSES.PENDING_PAYMENT) {
+    throw conflict("Only orders awaiting payment can be retried");
+  }
+  if (order.totalPesewas <= 0) throw badRequest("Order total is invalid");
+
+  // Prevent rapid duplicate retries.
+  const attempts = (order.payment.attempts ?? []) as any[];
+  const latest = attempts[attempts.length - 1];
+  if (latest && latest.status === PAYMENT_STATUSES.PENDING && latest.initializedAt) {
+    const ageMs = Date.now() - new Date(latest.initializedAt).getTime();
+    if (ageMs < 60_000 && latest.authorizationUrl) {
+      // Reuse recent pending attempt to avoid duplicate Paystack sessions.
+      return { order: mapOrder(order), authorizationUrl: String(latest.authorizationUrl), accessCode: latest.accessCode ?? null, reused: true };
+    }
+  }
+
+  const env = getEnv();
+  const now = new Date();
+  const oldReference = order.payment.reference;
+  const newPaymentReference = makePaymentReference(order.reference);
+
+  // Promotion reservation: move reservation to the new payment reference if a promotion exists.
+  let promotionReserved = false;
+  if (order.promotion) {
+    const promoValidation = await validatePromotionForPricing({
+      code: order.promotion.code ?? undefined,
+      promotionId: order.promotion.promotionId.toString(),
+      fulfilmentType: order.fulfilmentType as "DELIVERY" | "PICKUP",
+      items: order.items.map((item: any) => ({
+        productId: item.productId.toString(),
+        categorySlug: null,
+        quantity: item.quantity,
+        unitPricePesewas: item.unitPricePesewas,
+        finalLineTotalPesewas: Math.max(0, item.lineTotalPesewas - (item.discountPesewas * item.quantity)),
+        lineTotalPesewas: item.lineTotalPesewas,
+      })),
+      subtotalPesewas: order.subtotalPesewas,
+      deliveryFeePesewas: order.deliveryFeePesewas + (order.promotion.deliveryDiscountPesewas || 0),
+      userId: order.userId?.toString() ?? null,
+      now,
+    });
+    // Release old reservation tied to old attempt, then reserve for new reference.
+    // If the promotion can no longer be reserved but the order already has a locked snapshot/amount, allow retry
+    // without changing the order total.
+    try { await releasePromotionForPaymentReference(oldReference, "RETRY_REPLACED"); } catch { /* best effort */ }
+    try {
+      await reservePromotionForCheckout({
+        code: order.promotion.code ?? undefined,
+        promotionId: order.promotion.promotionId.toString(),
+        userId: order.userId?.toString() ?? null,
+        paymentReference: newPaymentReference,
+        orderId: order._id.toString(),
+        orderReference: order.reference,
+        fulfilmentType: order.fulfilmentType as "DELIVERY" | "PICKUP",
+        items: order.items.map((item: any) => ({
+          productId: item.productId.toString(),
+          categorySlug: null,
+          quantity: item.quantity,
+          unitPricePesewas: item.unitPricePesewas,
+          finalLineTotalPesewas: Math.max(0, item.lineTotalPesewas - (item.discountPesewas * item.quantity)),
+          lineTotalPesewas: item.lineTotalPesewas,
+        })),
+        subtotalPesewas: order.subtotalPesewas,
+        deliveryFeePesewas: order.deliveryFeePesewas + (order.promotion.deliveryDiscountPesewas || 0),
+        now,
+      });
+      promotionReserved = true;
+    } catch (e) {
+      if (promoResultInvalidForLockedOrder(promoValidation)) {
+        promotionReserved = false;
+      } else {
+        throw e;
+      }
+    }
+  }
+
+  const paystackEmail = order.customer.email?.trim() || `orders+${newPaymentReference.toLowerCase()}@bijoucaffe.com`;
+  const callbackUrl = `${env.APP_BASE_URL.replace(/\/$/, "")}/checkout/verify?reference=${encodeURIComponent(newPaymentReference)}`;
+
+  const attempt: any = {
+    provider: "PAYSTACK",
+    method: null,
+    channel: null,
+    reference: newPaymentReference,
+    status: PAYMENT_STATUSES.PENDING,
+    amountPesewas: order.totalPesewas,
+    currency: "GHS",
+    initializedAt: now,
+    verifiedAt: null,
+    paidAt: null,
+    paystackTransactionId: null,
+    authorizationUrl: null,
+    accessCode: null,
+    failureReason: null,
+  };
+  order.payment.attempts = [...((order.payment.attempts ?? []) as any[]), attempt];
+  syncCurrentPaymentFromAttempt(order, attempt);
+  order.payment.status = PAYMENT_STATUSES.PENDING;
+  order.payment.lastVerifiedAt = null;
+  order.statusHistory.push({
+    status: order.orderStatus,
+    note: "Payment retry initialized",
+    actorRole: actor?.userId ? ROLES.CUSTOMER : "GUEST",
+    actorId: (actor?.userId as any) || null,
+    createdAt: now,
+  });
+  await order.save();
+
+  try {
+    const init = await initializeTransaction({
+      email: paystackEmail,
+      amount: order.totalPesewas,
+      reference: newPaymentReference,
+      callbackUrl,
+      metadata: {
+        orderReference: order.reference,
+        userId: order.userId?.toString() ?? null,
+        fulfilmentType: order.fulfilmentType,
+        customerName: order.customer.fullName,
+        customerPhone: order.customer.phone,
+        retry: true,
+        custom_fields: [
+          { display_name: "Order Reference", variable_name: "order_reference", value: order.reference },
+          { display_name: "Fulfilment", variable_name: "fulfilment_type", value: order.fulfilmentType },
+          { display_name: "Retry", variable_name: "retry", value: "true" },
+        ],
+      },
+    });
+
+    const storedAttempt = findAttemptByReference(order, newPaymentReference) || attempt;
+    storedAttempt.reference = init.reference;
+    storedAttempt.authorizationUrl = init.authorizationUrl;
+    storedAttempt.accessCode = init.accessCode;
+    storedAttempt.status = PAYMENT_STATUSES.PENDING;
+    storedAttempt.initializedAt = now;
+    storedAttempt.failureReason = null;
+    syncCurrentPaymentFromAttempt(order, storedAttempt);
+    order.payment.status = PAYMENT_STATUSES.PENDING;
+    await order.save();
+
+    return { order: mapOrder(order), authorizationUrl: init.authorizationUrl, accessCode: init.accessCode, reused: false };
+  } catch (err) {
+    if (promotionReserved) {
+      try { await releasePromotionForPaymentReference(newPaymentReference, "RETRY_INIT_FAILED"); } catch { /* best effort */ }
+    }
+    const storedAttempt = findAttemptByReference(order, newPaymentReference) || attempt;
+    storedAttempt.status = PAYMENT_STATUSES.FAILED;
+    storedAttempt.failureReason = err instanceof Error ? err.message : "Payment initialization failed";
+    storedAttempt.verifiedAt = new Date();
+    syncCurrentPaymentFromAttempt(order, storedAttempt);
+    order.payment.status = PAYMENT_STATUSES.FAILED;
+    order.statusHistory.push({ status: order.orderStatus, note: "Payment retry initialization failed", actorRole: "SYSTEM", actorId: null as any, createdAt: new Date() });
+    await order.save();
+    throw err;
+  }
+}
+
+function promoResultInvalidForLockedOrder(result: any) {
+  // If promo validation failed but we already have a locked promotion snapshot on the order,
+  // allow retry without re-reserving (amount stays unchanged).
+  return !result?.valid;
+}
+
 export async function handlePaystackWebhook(event: any) {
   const eventType = String(event?.event || "");
   const data = event?.data || {};
   const reference = String(data?.reference || "");
   if (!reference) return { ignored: true };
 
-  const order = await OrderModel.findOne({ "payment.reference": reference });
+  const order = await findOrderByAnyPaymentReference(reference);
   if (!order) return { ignored: true };
 
-  // Always verify with Paystack API for source-of-truth
+  // Always verify with Paystack API for source-of-truth (amount/currency/status).
   try {
     await applyPaymentVerification(reference);
+    return { ok: true };
   } catch {
-    // If verify call fails, still apply safe state from webhook where possible
+    // Safe fallback: only apply a success webhook when amount matches and we can confirm it won't downgrade a paid order.
     if (eventType === "charge.success") {
-      if (order.payment.status !== PAYMENT_STATUSES.SUCCESS) {
-        order.payment.status = PAYMENT_STATUSES.SUCCESS;
-        order.payment.paidAt = data?.paid_at ? new Date(data.paid_at) : new Date();
-        order.payment.channel = data?.channel ?? order.payment.channel;
-        order.payment.method = data?.channel ?? order.payment.method;
-        order.payment.paystackTransactionId = data?.id ? String(data.id) : order.payment.paystackTransactionId;
-        if (Number(data?.amount) === order.totalPesewas && order.orderStatus === ORDER_STATUSES.PENDING_PAYMENT) {
-          order.orderStatus = ORDER_STATUSES.AWAITING_CONFIRMATION;
-          order.statusHistory.push({
-            status: ORDER_STATUSES.AWAITING_CONFIRMATION,
-            note: "Payment confirmed via Paystack webhook",
-            actorRole: "SYSTEM",
-            actorId: null as any,
-            createdAt: new Date(),
-          });
-        }
-        await order.save();
-        if (Number(data?.amount) === order.totalPesewas) {
-          try { await finalizePromotionForPaymentReference(reference); } catch { /* best effort */ }
-        }
+      const fresh = await findOrderByAnyPaymentReference(reference);
+      if (!fresh) return { ignored: true };
+      if (fresh.payment.status === PAYMENT_STATUSES.SUCCESS) return { ok: true, idempotent: true };
+      if (Number(data?.amount) !== fresh.totalPesewas) return { ignored: true, reason: "amount_mismatch" };
+      const attempt = findAttemptByReference(fresh, reference);
+      const now = new Date();
+      if (attempt) {
+        attempt.status = PAYMENT_STATUSES.SUCCESS;
+        attempt.paidAt = data?.paid_at ? new Date(data.paid_at) : now;
+        attempt.verifiedAt = now;
+        attempt.channel = data?.channel ?? attempt.channel ?? null;
+        attempt.method = data?.channel ?? attempt.method ?? null;
+        attempt.paystackTransactionId = data?.id ? String(data.id) : attempt.paystackTransactionId ?? null;
+        attempt.failureReason = null;
       }
+      syncCurrentPaymentFromAttempt(fresh, attempt || { ...fresh.payment, reference, status: PAYMENT_STATUSES.SUCCESS, paidAt: data?.paid_at ? new Date(data.paid_at) : now, verifiedAt: now, channel: data?.channel ?? null, method: data?.channel ?? null, paystackTransactionId: data?.id ? String(data.id) : null, authorizationUrl: fresh.payment.authorizationUrl, accessCode: fresh.payment.accessCode, amountPesewas: fresh.totalPesewas, currency: "GHS", provider: "PAYSTACK" });
+      fresh.payment.status = PAYMENT_STATUSES.SUCCESS;
+      fresh.payment.paidAt = data?.paid_at ? new Date(data.paid_at) : now;
+      fresh.payment.lastVerifiedAt = now;
+      if (fresh.orderStatus === ORDER_STATUSES.PENDING_PAYMENT) {
+        fresh.orderStatus = ORDER_STATUSES.AWAITING_CONFIRMATION;
+        fresh.statusHistory.push({ status: ORDER_STATUSES.AWAITING_CONFIRMATION, note: "Payment confirmed via Paystack webhook", actorRole: "SYSTEM", actorId: null as any, createdAt: now });
+      }
+      await fresh.save();
+      try { await finalizePromotionForPaymentReference(reference); } catch { /* best effort */ }
     }
   }
 
@@ -1059,6 +1400,32 @@ export async function kitchenListOrders() {
     "payment.status": PAYMENT_STATUSES.SUCCESS,
   }).sort({ createdAt: 1 }).limit(100);
   return { orders: docs.map(mapOrder) };
+}
+
+export async function reconcileStalePendingPayments(options?: { olderThanMinutes?: number; limit?: number }) {
+  const olderThanMinutes = Math.max(5, options?.olderThanMinutes ?? 30);
+  const limit = Math.min(100, Math.max(1, options?.limit ?? 20));
+  const cutoff = new Date(Date.now() - olderThanMinutes * 60_000);
+
+  const orders = await OrderModel.find({
+    "payment.status": PAYMENT_STATUSES.PENDING,
+    orderStatus: ORDER_STATUSES.PENDING_PAYMENT,
+    updatedAt: { $lt: cutoff },
+  }).sort({ updatedAt: 1 }).limit(limit);
+
+  const results: Array<{ reference: string; paymentReference: string; status: string; error?: string }> = [];
+  for (const order of orders) {
+    const ref = order.payment.reference;
+    if (!ref) continue;
+    try {
+      const out = await applyPaymentVerification(ref);
+      results.push({ reference: order.reference, paymentReference: ref, status: out.order.payment.status });
+    } catch (err: any) {
+      results.push({ reference: order.reference, paymentReference: ref, status: "ERROR", error: err?.message || "Verification failed" });
+    }
+  }
+
+  return { checked: results.length, olderThanMinutes, results };
 }
 
 export async function getAdminDashboardStats(from?: string, to?: string) {
