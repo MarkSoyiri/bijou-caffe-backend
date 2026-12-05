@@ -1,12 +1,6 @@
 {
   "installCommand": "pnpm install --no-frozen-lockfile --config.dangerouslyAllowAllBuilds=true && pnpm --dir packages/shared run build && rm -rf node_modules/@bijou/shared && mkdir -p node_modules/@bijou && cp -r packages/shared node_modules/@bijou/shared",
   "buildCommand": "node -e \"process.exit(0)\"",
-  "outputFileTracingIncludes": {
-    "api/index.ts": [
-      "packages/shared/**",
-      "node_modules/@bijou/shared/**"
-    ]
-  },
   "rewrites": [
     {
       "source": "/(.*)",
