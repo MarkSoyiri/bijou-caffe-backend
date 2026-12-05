@@ -58,6 +58,23 @@ export interface PaymentRefund {
   createdBy: string | null;
 }
 
+export interface PaymentAttempt {
+  provider: "PAYSTACK";
+  method: string | null;
+  channel: string | null;
+  reference: string;
+  status: PaymentStatus;
+  amountPesewas: number;
+  currency: "GHS";
+  createdAt: string;
+  initializedAt: string | null;
+  verifiedAt: string | null;
+  paidAt: string | null;
+  paystackTransactionId: string | null;
+  authorizationUrl: string | null;
+  failureReason: string | null;
+}
+
 export interface PaymentDetails {
   provider: "PAYSTACK";
   method: string | null;
@@ -70,6 +87,7 @@ export interface PaymentDetails {
   paystackTransactionId: string | null;
   authorizationUrl: string | null;
   refunds?: PaymentRefund[];
+  attempts?: PaymentAttempt[];
 }
 
 export interface OrderPromotionSnapshot {

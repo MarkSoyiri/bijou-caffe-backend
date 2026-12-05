@@ -55,6 +55,10 @@ export const verifyPaymentQuerySchema = z.object({
   reference: z.string().trim().min(1),
 });
 
+export const retryPaymentSchema = z.object({
+  phone: z.string().trim().min(7).max(30).optional(),
+});
+
 export const adminOrderQuerySchema = z.object({
   status: z.string().optional(),
   paymentStatus: z.string().optional(),
@@ -83,3 +87,4 @@ export type CreateCheckoutInput = z.infer<typeof createCheckoutSchema>;
 export type UpdateOrderStatusInput = z.infer<typeof updateOrderStatusSchema>;
 export type AdminOrderQuery = z.infer<typeof adminOrderQuerySchema>;
 export type GuestOrderLookupInput = z.infer<typeof guestOrderLookupSchema>;
+export type RetryPaymentInput = z.infer<typeof retryPaymentSchema>;
