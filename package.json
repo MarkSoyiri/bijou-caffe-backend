@@ -16,7 +16,8 @@
         "seed:menu": "tsx src/scripts/seed-menu.ts",
         "seed:bolt-menu": "tsx src/scripts/seed-bolt-menu.ts",
         "seed:experiences": "tsx src/scripts/seed-experiences.ts",
-        "seed:example-event": "tsx src/scripts/seed-example-event.ts"
+        "seed:example-event": "tsx src/scripts/seed-example-event.ts",
+        "media:upload-cloudinary": "tsx src/scripts/upload-media-to-cloudinary.ts"
     },
     "dependencies": {
         "@bijou/shared": "workspace:*",
