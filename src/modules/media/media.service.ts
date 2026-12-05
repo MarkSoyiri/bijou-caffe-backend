@@ -1,6 +1,7 @@
-import crypto from "node:crypto";
+﻿import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { v2 as cloudinary } from "cloudinary";
 import { getEnv } from "../../config/env.js";
 import { badRequest } from "../../utils/errors.js";
 
@@ -18,6 +19,7 @@ export interface StoredMedia {
   mimeType: string;
   size: number;
   kind: MediaKind;
+  provider: "local" | "cloudinary";
 }
 
 function resolveUploadDir() {
@@ -53,9 +55,56 @@ export function validateUpload(file: { mimetype: string; originalname: string; s
   return { kind, maxBytes };
 }
 
-export async function storeLocalFile(file: { buffer: Buffer; mimetype: string; originalname: string; size: number }, reqBaseUrl?: string): Promise<StoredMedia> {
+function getCloudinary() {
   const env = getEnv();
-  const { kind } = validateUpload(file);
+  if (!env.CLOUDINARY_CLOUD_NAME || !env.CLOUDINARY_API_KEY || !env.CLOUDINARY_API_SECRET) {
+    throw badRequest("Cloudinary is not configured. Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET.");
+  }
+  cloudinary.config({
+    cloud_name: env.CLOUDINARY_CLOUD_NAME,
+    api_key: env.CLOUDINARY_API_KEY,
+    api_secret: env.CLOUDINARY_API_SECRET,
+    secure: true,
+  });
+  return cloudinary;
+}
+
+async function storeCloudinaryFile(
+  file: { buffer: Buffer; mimetype: string; originalname: string; size: number },
+  kind: MediaKind,
+): Promise<StoredMedia> {
+  const env = getEnv();
+  const cld = getCloudinary();
+  const ext = extFromName(file.originalname).replace(/^\./, "") || (kind === "image" ? "jpg" : "mp4");
+  const publicId = `${Date.now()}-${crypto.randomBytes(8).toString("hex")}`;
+  const folder = [env.CLOUDINARY_FOLDER, kind === "image" ? "images" : "videos"].filter(Boolean).join("/");
+  const dataUri = `data:${file.mimetype};base64,${file.buffer.toString("base64")}`;
+
+  const result = await cld.uploader.upload(dataUri, {
+    folder,
+    public_id: publicId,
+    resource_type: kind === "video" ? "video" : "image",
+    overwrite: false,
+    format: ext,
+  });
+
+  return {
+    url: result.secure_url || result.url,
+    path: result.public_id,
+    filename: `${publicId}.${ext}`,
+    mimeType: file.mimetype,
+    size: file.size,
+    kind,
+    provider: "cloudinary",
+  };
+}
+
+async function storeLocalFile(
+  file: { buffer: Buffer; mimetype: string; originalname: string; size: number },
+  kind: MediaKind,
+  reqBaseUrl?: string,
+): Promise<StoredMedia> {
+  const env = getEnv();
   const dir = resolveUploadDir();
   await fs.mkdir(dir, { recursive: true });
   const ext = extFromName(file.originalname);
@@ -65,9 +114,33 @@ export async function storeLocalFile(file: { buffer: Buffer; mimetype: string; o
 
   const base = (env.MEDIA_PUBLIC_BASE_URL || reqBaseUrl || "").replace(/\/$/, "");
   const url = base ? `${base}/uploads/${filename}` : `/uploads/${filename}`;
-  return { url, path: fullPath, filename, mimeType: file.mimetype, size: file.size, kind };
+  return { url, path: fullPath, filename, mimeType: file.mimetype, size: file.size, kind, provider: "local" };
+}
+
+export async function storeMediaFile(
+  file: { buffer: Buffer; mimetype: string; originalname: string; size: number },
+  reqBaseUrl?: string,
+): Promise<StoredMedia> {
+  const env = getEnv();
+  const { kind } = validateUpload(file);
+  if (env.MEDIA_STORAGE_PROVIDER === "cloudinary") {
+    return storeCloudinaryFile(file, kind);
+  }
+  return storeLocalFile(file, kind, reqBaseUrl);
+}
+
+// Backward-compatible export name used by existing controller.
+export async function storeLocalFileLegacy(
+  file: { buffer: Buffer; mimetype: string; originalname: string; size: number },
+  reqBaseUrl?: string,
+): Promise<StoredMedia> {
+  return storeMediaFile(file, reqBaseUrl);
 }
 
 export function getUploadDir() {
   return resolveUploadDir();
 }
+
+// Backward-compatible alias
+export { storeMediaFile as storeLocalFile };
+

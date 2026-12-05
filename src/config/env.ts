@@ -34,11 +34,15 @@ const envSchema = z.object({
   PAYSTACK_BASE_URL: z.string().url().default("https://api.paystack.co"),
   APP_BASE_URL: z.string().url().optional().default("http://localhost:3000"),
   GOOGLE_CLIENT_ID: z.string().optional().default(""),
-  MEDIA_STORAGE_PROVIDER: z.enum(["local"]).default("local"),
+  MEDIA_STORAGE_PROVIDER: z.enum(["local", "cloudinary"]).default("local"),
   MEDIA_LOCAL_DIR: z.string().default("uploads"),
   MEDIA_PUBLIC_BASE_URL: z.string().optional().default(""),
   MEDIA_MAX_IMAGE_MB: z.coerce.number().int().positive().default(5),
   MEDIA_MAX_VIDEO_MB: z.coerce.number().int().positive().default(50),
+  CLOUDINARY_CLOUD_NAME: z.string().optional().default(""),
+  CLOUDINARY_API_KEY: z.string().optional().default(""),
+  CLOUDINARY_API_SECRET: z.string().optional().default(""),
+  CLOUDINARY_FOLDER: z.string().optional().default("bijou-caffe"),
 });
 
 export type Env = z.infer<typeof envSchema>;
