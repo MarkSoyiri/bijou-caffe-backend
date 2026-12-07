@@ -1,5 +1,5 @@
 {
-  "installCommand": "pnpm install --frozen-lockfile --config.dangerouslyAllowAllBuilds=true && pnpm run setup:shared",
+  "installCommand": "rm -rf node_modules && pnpm install --frozen-lockfile --force --config.dangerouslyAllowAllBuilds=true && pnpm run setup:shared",
   "buildCommand": "node -e \"process.exit(0)\"",
   "rewrites": [
     {
