@@ -1,5 +1,5 @@
 {
-  "installCommand": "pnpm install --frozen-lockfile --config.dangerouslyAllowAllBuilds=true && pnpm --dir packages/shared run build && rm -rf node_modules/@bijou/shared && mkdir -p node_modules/@bijou/shared && cp packages/shared/package.json node_modules/@bijou/shared/package.json && cp -r packages/shared/dist node_modules/@bijou/shared/dist",
+  "installCommand": "pnpm install --frozen-lockfile --config.dangerouslyAllowAllBuilds=true && pnpm run setup:shared",
   "buildCommand": "node -e \"process.exit(0)\"",
   "rewrites": [
     {
