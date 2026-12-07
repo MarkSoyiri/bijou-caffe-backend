@@ -327,7 +327,7 @@ export async function priceItemsForPromotion(items: Array<{ productId: string; q
   for (const item of items) {
     const product: any = map.get(item.productId);
     if (!product) throw badRequest("One or more products are unavailable");
-    if (!product.available) throw badRequest(`${product.name} is currently unavailable`);
+    if (product.isArchived || product.availability !== "AVAILABLE") throw badRequest(`${product.name} is currently unavailable`);
 
     const selectedIds = Array.from(new Set(item.selectedOptionIds ?? []));
     let customizationTotalPesewas = 0;

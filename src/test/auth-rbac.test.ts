@@ -205,7 +205,7 @@ describe("RBAC", () => {
     const kitchenOrders = await a.get("/api/v1/admin/kitchen/orders");
     expect(kitchenOrders.status).toBe(200);
 
-    const finance = await a.get("/api/v1/admin/finance/summary");
+    const finance = await a.get("/api/v1/admin/finance/overview");
     expect(finance.status).toBe(403);
 
     const dashboard = await a.get("/api/v1/admin/dashboard");

@@ -58,6 +58,9 @@ export function createApp() {
     max: env.RATE_LIMIT_MAX,
     standardHeaders: true,
     legacyHeaders: false,
+    // Payment webhooks are signature-verified and must not be dropped by the
+    // general per-IP limiter; Paystack can burst several events at once.
+    skip: (req) => req.originalUrl.startsWith("/api/v1/payments/webhook"),
     message: { ok: false, error: { code: "RATE_LIMITED", message: "Too many requests" } },
   });
   const authLimiter = rateLimit({

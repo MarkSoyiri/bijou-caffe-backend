@@ -13,6 +13,36 @@ import * as svc from "./order.service.js";
 import { verifyWebhookSignature } from "../payments/paystack.service.js";
 import { recordAudit } from "../audit/audit.service.js";
 
+/**
+ * Remove customer PII from a payment-verification response. The caller only
+ * needs the reference, status, totals and items to render the confirmation;
+ * name, phone, email, address and internal notes stay private unless the
+ * caller is the authenticated owner of the order.
+ */
+function sanitizeVerifiedOrder(order: any, canViewFull: boolean) {
+  if (canViewFull) return order;
+  return {
+    ...order,
+    customer: { fullName: "Customer", phone: "", email: null },
+    delivery: order.delivery
+      ? {
+          address: "",
+          region: order.delivery.region ?? null,
+          city: order.delivery.city ?? null,
+          area: order.delivery.area ?? null,
+          landmark: null,
+          instructions: null,
+          mapLocation: null,
+        }
+      : null,
+    internalNotes: null,
+    internalNotesUpdatedAt: null,
+    internalNotesUpdatedBy: null,
+    internalNotesUpdatedByName: null,
+    payment: { ...order.payment, attempts: [], refunds: [] },
+  };
+}
+
 export const createCheckout = asyncHandler(async (req: Request, res: Response) => {
   if (!req.authUser) throw unauthorized();
   const parsed = createCheckoutSchema.safeParse(req.body);
@@ -25,7 +55,11 @@ export const verifyPayment = asyncHandler(async (req: Request, res: Response) =>
   const parsed = verifyPaymentQuerySchema.safeParse(req.query);
   if (!parsed.success) throw badRequest("Invalid payment reference", parsed.error.issues);
   const data = await svc.applyPaymentVerification(parsed.data.reference);
-  return ok(res, data);
+  // Payment verification is reachable without a session (the cookie can expire
+  // during the Paystack redirect). The payer may see their order status and
+  // amounts, but full customer PII is only returned to the authenticated owner.
+  const isOwner = !!req.authUser && data.order.userId === req.authUser.id;
+  return ok(res, { ...data, order: sanitizeVerifiedOrder(data.order, isOwner) });
 });
 
 export const retryPayment = asyncHandler(async (req: Request, res: Response) => {

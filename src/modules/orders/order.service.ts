@@ -449,6 +449,24 @@ export async function createCheckout(input: CreateCheckoutInput, userId: string)
   const env = getEnv();
   const now = new Date();
 
+  // Enforce store availability server-side. The storefront hides controls, but
+  // the API must never accept orders while the cafe is closed or a fulfilment
+  // method is switched off in business settings.
+  const businessSettings = await BusinessSettingsModel.findOne({ key: "default" }).lean();
+  const operations: any = (businessSettings as any)?.operations ?? null;
+  if (operations?.temporaryClosure) {
+    throw conflict(String(operations.closureMessage || "").trim() || "We are temporarily closed and not accepting orders right now.");
+  }
+  if (operations?.acceptingOrders === false) {
+    throw conflict("We are not accepting orders right now. Please try again later.");
+  }
+  if (input.fulfilmentType === FULFILMENT_TYPES.DELIVERY && operations?.deliveryEnabled === false) {
+    throw badRequest("Delivery is currently unavailable. Please choose pickup or try again later.");
+  }
+  if (input.fulfilmentType === FULFILMENT_TYPES.PICKUP && operations?.pickupEnabled === false) {
+    throw badRequest("Pickup is currently unavailable. Please choose delivery or try again later.");
+  }
+
   const priced = await validateAndPriceItems(input.items, now);
   const baseDeliveryFeePesewas = await getDeliveryFeePesewas(input.fulfilmentType);
   let deliveryFeePesewas = baseDeliveryFeePesewas;
@@ -1471,14 +1489,16 @@ export async function getAdminDashboardStats(from?: string, to?: string) {
     OrderModel.aggregate([
       { $match: { ...match, "payment.status": PAYMENT_STATUSES.SUCCESS } },
       { $group: { _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } }, revenuePesewas: { $sum: "$totalPesewas" } } },
-      { $sort: { _id: 1 } },
+      { $sort: { _id: -1 } },
       { $limit: 14 },
+      { $sort: { _id: 1 } },
     ]),
     OrderModel.aggregate([
       { $match: match },
       { $group: { _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } }, count: { $sum: 1 } } },
-      { $sort: { _id: 1 } },
+      { $sort: { _id: -1 } },
       { $limit: 14 },
+      { $sort: { _id: 1 } },
     ]),
     OrderModel.countDocuments({ orderStatus: { $in: [ORDER_STATUSES.CONFIRMED, ORDER_STATUSES.PREPARING, ORDER_STATUSES.READY_FOR_COLLECTION, ORDER_STATUSES.READY_FOR_PICKUP] }, "payment.status": PAYMENT_STATUSES.SUCCESS }),
   ]);

@@ -131,11 +131,11 @@ describe("promotions", () => {
     await a.post("/api/v1/admin/promotions").send({ name: "Expired", code: "EXPIRED1", discountType: "FIXED_AMOUNT", discountValue: 1000, status: "ACTIVE", startsAt: null, endsAt: new Date(Date.now() - 3600_000).toISOString(), isAutomatic: false, scope: "ORDER", eligibleProductIds: [], eligibleCategorySlugs: [], excludedProductIds: [], minSubtotalPesewas: 0, newCustomersOnly: false, firstOrderOnly: false, fulfilmentType: "ALL", canCombineWithOtherPromotions: false, canCombineWithEventDiscounts: true });
     await a.post("/api/v1/admin/promotions").send({ name: "Min", code: "MIN100", discountType: "FIXED_AMOUNT", discountValue: 500, status: "ACTIVE", minSubtotalPesewas: 10000, isAutomatic: false, scope: "ORDER", eligibleProductIds: [], eligibleCategorySlugs: [], excludedProductIds: [], newCustomersOnly: false, firstOrderOnly: false, fulfilmentType: "ALL", canCombineWithOtherPromotions: false, canCombineWithEventDiscounts: true });
 
-    const invalid = await request(app).post("/api/v1/promotions/validate").send({ code: "NOPE", items: [{ productId: String(product._id), quantity: 1, selectedOptionIds: [] }], fulfilmentType: "PICKUP" });
+    const invalid = await a.post("/api/v1/promotions/validate").send({ code: "NOPE", items: [{ productId: String(product._id), quantity: 1, selectedOptionIds: [] }], fulfilmentType: "PICKUP" });
     expect(invalid.body.data.valid).toBe(false);
-    const expired = await request(app).post("/api/v1/promotions/validate").send({ code: "EXPIRED1", items: [{ productId: String(product._id), quantity: 1, selectedOptionIds: [] }], fulfilmentType: "PICKUP" });
+    const expired = await a.post("/api/v1/promotions/validate").send({ code: "EXPIRED1", items: [{ productId: String(product._id), quantity: 1, selectedOptionIds: [] }], fulfilmentType: "PICKUP" });
     expect(expired.body.data.valid).toBe(false);
-    const min = await request(app).post("/api/v1/promotions/validate").send({ code: "MIN100", items: [{ productId: String(product._id), quantity: 1, selectedOptionIds: [] }], fulfilmentType: "PICKUP" });
+    const min = await a.post("/api/v1/promotions/validate").send({ code: "MIN100", items: [{ productId: String(product._id), quantity: 1, selectedOptionIds: [] }], fulfilmentType: "PICKUP" });
     expect(min.body.data.valid).toBe(false);
   });
 
@@ -144,7 +144,7 @@ describe("promotions", () => {
     const { product } = await seedMenu();
     await a.post("/api/v1/admin/promotions").send({ name: "Percent Cap", code: "CAP10", discountType: "PERCENTAGE", discountValue: 50, maxDiscountPesewas: 1000, status: "ACTIVE", isAutomatic: false, scope: "ORDER", eligibleProductIds: [], eligibleCategorySlugs: [], excludedProductIds: [], minSubtotalPesewas: 0, newCustomersOnly: false, firstOrderOnly: false, fulfilmentType: "ALL", canCombineWithOtherPromotions: false, canCombineWithEventDiscounts: true });
 
-    const res = await request(app).post("/api/v1/orders/checkout").send(checkoutPayload(String(product._id), "CAP10"));
+    const res = await a.post("/api/v1/orders/checkout").send(checkoutPayload(String(product._id), "CAP10"));
     expect(res.status).toBe(201);
     expect(res.body.data.order.discountTotalPesewas).toBe(1000);
     expect(res.body.data.order.totalPesewas).toBe(4000);
@@ -159,9 +159,9 @@ describe("promotions", () => {
     await a.post("/api/v1/admin/promotions").send({ name: "Product only", code: "JOLLOF5", discountType: "FIXED_AMOUNT", discountValue: 500, status: "ACTIVE", isAutomatic: false, scope: "PRODUCT", eligibleProductIds: [String(product._id)], eligibleCategorySlugs: [], excludedProductIds: [], minSubtotalPesewas: 0, newCustomersOnly: false, firstOrderOnly: false, fulfilmentType: "ALL", canCombineWithOtherPromotions: false, canCombineWithEventDiscounts: true });
     await a.post("/api/v1/admin/promotions").send({ name: "Pickup only", code: "PICKUP5", discountType: "FIXED_AMOUNT", discountValue: 500, status: "ACTIVE", isAutomatic: false, scope: "ORDER", eligibleProductIds: [], eligibleCategorySlugs: [], excludedProductIds: [], minSubtotalPesewas: 0, newCustomersOnly: false, firstOrderOnly: false, fulfilmentType: "PICKUP", canCombineWithOtherPromotions: false, canCombineWithEventDiscounts: true });
 
-    const wrongProduct = await request(app).post("/api/v1/promotions/validate").send({ code: "JOLLOF5", items: [{ productId: String(other._id), quantity: 1, selectedOptionIds: [] }], fulfilmentType: "PICKUP" });
+    const wrongProduct = await a.post("/api/v1/promotions/validate").send({ code: "JOLLOF5", items: [{ productId: String(other._id), quantity: 1, selectedOptionIds: [] }], fulfilmentType: "PICKUP" });
     expect(wrongProduct.body.data.valid).toBe(false);
-    const wrongFulfilment = await request(app).post("/api/v1/promotions/validate").send({ code: "PICKUP5", items: [{ productId: String(product._id), quantity: 1, selectedOptionIds: [] }], fulfilmentType: "DELIVERY" });
+    const wrongFulfilment = await a.post("/api/v1/promotions/validate").send({ code: "PICKUP5", items: [{ productId: String(product._id), quantity: 1, selectedOptionIds: [] }], fulfilmentType: "DELIVERY" });
     expect(wrongFulfilment.body.data.valid).toBe(false);
   });
 
@@ -184,7 +184,7 @@ describe("promotions", () => {
     const { a } = await loginAs(ROLES.ADMIN, "admin-promos6@example.com");
     const { product } = await seedMenu();
     await a.post("/api/v1/admin/promotions").send({ name: "FailRelease", code: "FAIL1", discountType: "FIXED_AMOUNT", discountValue: 500, status: "ACTIVE", isAutomatic: false, scope: "ORDER", eligibleProductIds: [], eligibleCategorySlugs: [], excludedProductIds: [], minSubtotalPesewas: 0, maxRedemptions: 1, newCustomersOnly: false, firstOrderOnly: false, fulfilmentType: "ALL", canCombineWithOtherPromotions: false, canCombineWithEventDiscounts: true });
-    const checkout = await request(app).post("/api/v1/orders/checkout").send(checkoutPayload(String(product._id), "FAIL1"));
+    const checkout = await a.post("/api/v1/orders/checkout").send(checkoutPayload(String(product._id), "FAIL1"));
     expect(checkout.status).toBe(201);
     const ref = checkout.body.data.order.payment.reference;
     const amount = checkout.body.data.order.totalPesewas;
@@ -196,7 +196,7 @@ describe("promotions", () => {
     expect(["RELEASED", "FAILED"]).toContain(redemption?.status);
 
     // after release, can be used again because limit not consumed
-    const checkout2 = await request(app).post("/api/v1/orders/checkout").send(checkoutPayload(String(product._id), "FAIL1"));
+    const checkout2 = await a.post("/api/v1/orders/checkout").send(checkoutPayload(String(product._id), "FAIL1"));
     expect(checkout2.status).toBe(201);
 
     // duplicate webhook should be idempotent

@@ -191,8 +191,8 @@ describe("Experiences CMS", () => {
 
   it("archives experience and excludes from public/admin default list, and reorders experiences", async () => {
     const { a } = await loginAs(ROLES.ADMIN, "admin-exp5@example.com");
-    const e1 = await a.post("/api/v1/admin/experiences").send(validExp({ slug: "exp-a", title: "A", published: true, displayOrder: 0 }));
-    const e2 = await a.post("/api/v1/admin/experiences").send(validExp({ slug: "exp-b", title: "B", published: true, displayOrder: 1 }));
+    const e1 = await a.post("/api/v1/admin/experiences").send(validExp({ slug: "exp-a", title: "Exp A", published: true, displayOrder: 0 }));
+    const e2 = await a.post("/api/v1/admin/experiences").send(validExp({ slug: "exp-b", title: "Exp B", published: true, displayOrder: 1 }));
     const id1 = e1.body.data.experience.id;
     const id2 = e2.body.data.experience.id;
 
