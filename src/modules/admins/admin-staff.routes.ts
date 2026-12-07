@@ -341,13 +341,6 @@ adminStaffRouter.get("/", requirePermission(PERMISSIONS.ADMIN_STAFF_READ), async
   return ok(res, { staff, total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) });
 }));
 
-adminStaffRouter.get("/:id", requirePermission(PERMISSIONS.ADMIN_STAFF_READ), asyncHandler(async (req, res) => {
-  const user = await UserModel.findById(req.params.id).lean();
-  if (!user) throw notFound("Staff user not found");
-  if (!isStaffRole(String(user.role))) throw notFound("Staff user not found");
-  return ok(res, { staff: await buildStaffView(user) });
-}));
-
 adminStaffRouter.get("/:id/activity", requirePermission(PERMISSIONS.ADMIN_STAFF_READ), asyncHandler(async (req, res) => {
   const userId = String(req.params.id);
   const user = await UserModel.findById(userId).select("_id role").lean();
@@ -405,6 +398,13 @@ adminStaffRouter.post("/:id/clock-out", requirePermission(PERMISSIONS.ADMIN_STAF
   await open.save();
   await recordAudit({ actor: req.authUser as any, action: "CLOCK_OUT", resourceType: "StaffClockRecord", resourceId: String(open._id), after: open.toObject() as any });
   return ok(res, { clockRecord: { ...open.toObject(), id: String(open._id) } });
+}));
+
+adminStaffRouter.get("/:id", requirePermission(PERMISSIONS.ADMIN_STAFF_READ), asyncHandler(async (req, res) => {
+  const user = await UserModel.findById(req.params.id).lean();
+  if (!user) throw notFound("Staff user not found");
+  if (!isStaffRole(String(user.role))) throw notFound("Staff user not found");
+  return ok(res, { staff: await buildStaffView(user) });
 }));
 
 adminStaffRouter.post("/", requirePermission(PERMISSIONS.ADMIN_STAFF_MANAGE), asyncHandler(async (req, res) => {
