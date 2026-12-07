@@ -52,6 +52,11 @@ function mapEvent(doc: EventDocument | any): EventConfig {
     ctaLabel: doc.ctaLabel ?? null,
     ctaHref,
     ctaUrl: ctaHref,
+    popupStyle: doc.popupStyle ?? "DEFAULT",
+    ctaShowPill: doc.ctaShowPill ?? true,
+    ctaTargetType: doc.ctaTargetType ?? "CUSTOM_URL",
+    ctaTargetValue: doc.ctaTargetValue ?? null,
+    ctaTheme: doc.ctaTheme ?? "GREEN",
     location: doc.location ?? null,
     featuredGames: doc.featuredGames ?? [],
     reservationEnabled: doc.reservationEnabled ?? false,
@@ -161,11 +166,17 @@ export async function listPublicPopupEvents(path?: string) {
   const docs = await EventModel.find({ status: { $in: ["PUBLISHED", "SCHEDULED"] }, showAsPopup: true }).sort({ popupPriority: -1, displayOrder: 1, createdAt: -1 }).lean();
   const now = new Date();
   const isHomepage = !path || path === "/" || path === "";
+  const isMenu = typeof path === "string" && (path === "/menu" || path.startsWith("/menu?") || path.startsWith("/menu/"));
   const events = docs
     .map((d) => mapEvent(d as any))
     .filter((e) => isEventPublished(e, now) && isEventActiveAt(e, now))
     .filter((e) => e.showAsPopup)
-    .filter((e) => (e.audience === "ALL_CUSTOMER_PAGES" ? true : isHomepage));
+    .filter((e) => {
+      const aud = (e.audience as string) || "HOMEPAGE_ONLY";
+      if (aud === "ALL_CUSTOMER_PAGES") return true;
+      if (aud === "MENU_ONLY") return isMenu;
+      return isHomepage; // HOMEPAGE_ONLY
+    });
   return { events };
 }
 

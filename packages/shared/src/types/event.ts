@@ -15,8 +15,11 @@ export interface EventPromotion {
 
 export type EventStatus = "DRAFT" | "SCHEDULED" | "PUBLISHED" | "ARCHIVED";
 export type EventType = "ONE_TIME" | "RECURRING";
-export type EventDisplayFrequency = "EVERY_VISIT" | "ONCE_PER_SESSION" | "ONCE_PER_DAY" | "ONCE_UNTIL_EVENT_ENDS";
-export type EventAudience = "HOMEPAGE_ONLY" | "ALL_CUSTOMER_PAGES";
+export type EventDisplayFrequency = "EVERY_VISIT" | "ONCE_PER_SESSION" | "ONCE_PER_DAY" | "ONCE_UNTIL_EVENT_ENDS" | "EVERY_LAUNCH";
+export type EventAudience = "HOMEPAGE_ONLY" | "ALL_CUSTOMER_PAGES" | "MENU_ONLY";
+export type EventPopupStyle = "DEFAULT" | "OVERLAY_BANNER_ALERT";
+export type EventCtaTargetType = "NONE" | "CUSTOM_URL" | "MENU_ITEM" | "CATEGORY" | "RESERVATIONS" | "EVENT_PAGE";
+export type EventCtaTheme = "GREEN" | "CREAM" | "ESPRESSO";
 
 export interface EventAnalytics {
   impressions: number;
@@ -59,6 +62,11 @@ export interface EventConfig {
   ctaLabel: string | null;
   ctaHref: string | null;
   ctaUrl?: string | null;
+  popupStyle?: EventPopupStyle;
+  ctaShowPill?: boolean;
+  ctaTargetType?: EventCtaTargetType;
+  ctaTargetValue?: string | null;
+  ctaTheme?: EventCtaTheme;
   location?: string | null;
   featuredGames: string[];
   reservationEnabled: boolean;

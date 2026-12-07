@@ -14,10 +14,13 @@ export const eventPromotionSchema = z.object({
 
 export const eventStatusSchema = z.enum(["DRAFT", "SCHEDULED", "PUBLISHED", "ARCHIVED"]);
 export const eventTypeSchema = z.enum(["ONE_TIME", "RECURRING"]);
-export const eventDisplayFrequencySchema = z.enum(["EVERY_VISIT", "ONCE_PER_SESSION", "ONCE_PER_DAY", "ONCE_UNTIL_EVENT_ENDS"]);
-export const eventAudienceSchema = z.enum(["HOMEPAGE_ONLY", "ALL_CUSTOMER_PAGES"]);
+export const eventDisplayFrequencySchema = z.enum(["EVERY_VISIT", "ONCE_PER_SESSION", "ONCE_PER_DAY", "ONCE_UNTIL_EVENT_ENDS", "EVERY_LAUNCH"]);
+export const eventAudienceSchema = z.enum(["HOMEPAGE_ONLY", "ALL_CUSTOMER_PAGES", "MENU_ONLY"]);
+export const eventPopupStyleSchema = z.enum(["DEFAULT", "OVERLAY_BANNER_ALERT"]);
+export const eventCtaTargetTypeSchema = z.enum(["NONE", "CUSTOM_URL", "MENU_ITEM", "CATEGORY", "RESERVATIONS", "EVENT_PAGE"]);
+export const eventCtaThemeSchema = z.enum(["GREEN", "CREAM", "ESPRESSO"]);
 
-const optionalUrl = z.string().trim().max(500).nullable().optional().refine((v) => !v || /^https?:\/\//i.test(v) || v.startsWith("/"), { message: "URL must be http(s) or a relative path" });
+const optionalUrl = z.string().trim().max(500).nullable().optional();
 
 export const eventSchema = z.object({
   title: z.string().trim().min(2).max(160),
@@ -52,6 +55,11 @@ export const eventSchema = z.object({
   ctaLabel: z.string().trim().max(80).nullable().optional(),
   ctaHref: optionalUrl,
   ctaUrl: optionalUrl,
+  popupStyle: eventPopupStyleSchema.default("DEFAULT"),
+  ctaShowPill: z.boolean().default(true),
+  ctaTargetType: eventCtaTargetTypeSchema.default("CUSTOM_URL"),
+  ctaTargetValue: z.string().trim().max(500).nullable().optional(),
+  ctaTheme: eventCtaThemeSchema.default("GREEN"),
   location: z.string().trim().max(200).nullable().optional(),
   featuredGames: z.array(z.string().trim().min(1).max(80)).default([]),
   reservationEnabled: z.boolean().default(false),

@@ -34,9 +34,9 @@ export interface EventDoc {
   showOnSignature: boolean;
   showAsPopup: boolean;
   showAsBanner: boolean;
-  audience: "HOMEPAGE_ONLY" | "ALL_CUSTOMER_PAGES";
+  audience: "HOMEPAGE_ONLY" | "ALL_CUSTOMER_PAGES" | "MENU_ONLY";
   popupPriority: number;
-  displayFrequency: "EVERY_VISIT" | "ONCE_PER_SESSION" | "ONCE_PER_DAY" | "ONCE_UNTIL_EVENT_ENDS";
+  displayFrequency: "EVERY_VISIT" | "ONCE_PER_SESSION" | "ONCE_PER_DAY" | "ONCE_UNTIL_EVENT_ENDS" | "EVERY_LAUNCH";
   displayDelaySeconds: number;
   minIntervalMinutes: number;
   reappearAfterDismiss: boolean;
@@ -52,6 +52,11 @@ export interface EventDoc {
   ctaLabel: string | null;
   ctaHref: string | null;
   ctaUrl: string | null;
+  popupStyle: "DEFAULT" | "OVERLAY_BANNER_ALERT";
+  ctaShowPill: boolean;
+  ctaTargetType: "NONE" | "CUSTOM_URL" | "MENU_ITEM" | "CATEGORY" | "RESERVATIONS" | "EVENT_PAGE";
+  ctaTargetValue: string | null;
+  ctaTheme: "GREEN" | "CREAM" | "ESPRESSO";
   location: string | null;
   featuredGames: string[];
   reservationEnabled: boolean;
@@ -107,9 +112,9 @@ const eventSchema = new Schema<EventDoc>(
     showOnSignature: { type: Boolean, default: true, index: true },
     showAsPopup: { type: Boolean, default: false, index: true },
     showAsBanner: { type: Boolean, default: false },
-    audience: { type: String, enum: ["HOMEPAGE_ONLY", "ALL_CUSTOMER_PAGES"], default: "HOMEPAGE_ONLY" },
+    audience: { type: String, enum: ["HOMEPAGE_ONLY", "ALL_CUSTOMER_PAGES", "MENU_ONLY"], default: "HOMEPAGE_ONLY" },
     popupPriority: { type: Number, default: 0 },
-    displayFrequency: { type: String, enum: ["EVERY_VISIT", "ONCE_PER_SESSION", "ONCE_PER_DAY", "ONCE_UNTIL_EVENT_ENDS"], default: "ONCE_PER_SESSION" },
+    displayFrequency: { type: String, enum: ["EVERY_VISIT", "ONCE_PER_SESSION", "ONCE_PER_DAY", "ONCE_UNTIL_EVENT_ENDS", "EVERY_LAUNCH"], default: "ONCE_PER_SESSION" },
     displayDelaySeconds: { type: Number, default: 2, min: 0, max: 300 },
     minIntervalMinutes: { type: Number, default: 0, min: 0 },
     reappearAfterDismiss: { type: Boolean, default: false },
@@ -125,6 +130,11 @@ const eventSchema = new Schema<EventDoc>(
     ctaLabel: { type: String, default: null, maxlength: 80 },
     ctaHref: { type: String, default: null, maxlength: 500 },
     ctaUrl: { type: String, default: null, maxlength: 500 },
+    popupStyle: { type: String, enum: ["DEFAULT", "OVERLAY_BANNER_ALERT"], default: "DEFAULT" },
+    ctaShowPill: { type: Boolean, default: true },
+    ctaTargetType: { type: String, enum: ["NONE", "CUSTOM_URL", "MENU_ITEM", "CATEGORY", "RESERVATIONS", "EVENT_PAGE"], default: "CUSTOM_URL" },
+    ctaTargetValue: { type: String, default: null, maxlength: 500 },
+    ctaTheme: { type: String, enum: ["GREEN", "CREAM", "ESPRESSO"], default: "GREEN" },
     location: { type: String, default: null, maxlength: 200 },
     featuredGames: { type: [String], default: [] },
     reservationEnabled: { type: Boolean, default: false },

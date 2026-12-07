@@ -9,7 +9,7 @@ importers:
   .:
     dependencies:
       '@bijou/shared':
-        specifier: file:packages/shared
+        specifier: workspace:*
         version: link:packages/shared
       argon2:
         specifier: ^0.43.0
