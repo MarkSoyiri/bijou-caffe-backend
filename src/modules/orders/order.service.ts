@@ -1088,48 +1088,41 @@ function promoResultInvalidForLockedOrder(result: any) {
 export async function handlePaystackWebhook(event: any) {
   const eventType = String(event?.event || "");
   const data = event?.data || {};
-  const reference = String(data?.reference || "");
-  if (!reference) return { ignored: true };
+  const reference = String(data?.reference || "").trim();
+  if (!reference) return { ignored: true, reason: "missing_reference" };
 
-  const order = await findOrderByAnyPaymentReference(reference);
-  if (!order) return { ignored: true };
-
-  // Always verify with Paystack API for source-of-truth (amount/currency/status).
-  try {
-    await applyPaymentVerification(reference);
-    return { ok: true };
-  } catch {
-    // Safe fallback: only apply a success webhook when amount matches and we can confirm it won't downgrade a paid order.
-    if (eventType === "charge.success") {
-      const fresh = await findOrderByAnyPaymentReference(reference);
-      if (!fresh) return { ignored: true };
-      if (fresh.payment.status === PAYMENT_STATUSES.SUCCESS) return { ok: true, idempotent: true };
-      if (Number(data?.amount) !== fresh.totalPesewas) return { ignored: true, reason: "amount_mismatch" };
-      const attempt = findAttemptByReference(fresh, reference);
-      const now = new Date();
-      if (attempt) {
-        attempt.status = PAYMENT_STATUSES.SUCCESS;
-        attempt.paidAt = data?.paid_at ? new Date(data.paid_at) : now;
-        attempt.verifiedAt = now;
-        attempt.channel = data?.channel ?? attempt.channel ?? null;
-        attempt.method = data?.channel ?? attempt.method ?? null;
-        attempt.paystackTransactionId = data?.id ? String(data.id) : attempt.paystackTransactionId ?? null;
-        attempt.failureReason = null;
-      }
-      syncCurrentPaymentFromAttempt(fresh, attempt || { ...fresh.payment, reference, status: PAYMENT_STATUSES.SUCCESS, paidAt: data?.paid_at ? new Date(data.paid_at) : now, verifiedAt: now, channel: data?.channel ?? null, method: data?.channel ?? null, paystackTransactionId: data?.id ? String(data.id) : null, authorizationUrl: fresh.payment.authorizationUrl, accessCode: fresh.payment.accessCode, amountPesewas: fresh.totalPesewas, currency: "GHS", provider: "PAYSTACK" });
-      fresh.payment.status = PAYMENT_STATUSES.SUCCESS;
-      fresh.payment.paidAt = data?.paid_at ? new Date(data.paid_at) : now;
-      fresh.payment.lastVerifiedAt = now;
-      if (fresh.orderStatus === ORDER_STATUSES.PENDING_PAYMENT) {
-        fresh.orderStatus = ORDER_STATUSES.AWAITING_CONFIRMATION;
-        fresh.statusHistory.push({ status: ORDER_STATUSES.AWAITING_CONFIRMATION, note: "Payment confirmed via Paystack webhook", actorRole: "SYSTEM", actorId: null as any, createdAt: now });
-      }
-      await fresh.save();
-      try { await finalizePromotionForPaymentReference(reference); } catch { /* best effort */ }
-    }
+  // Only process payment-success events. Acknowledge others to avoid noisy retries.
+  if (eventType !== "charge.success") {
+    return { ignored: true, reason: "unsupported_event" };
   }
 
-  return { ok: true };
+  const order = await findOrderByAnyPaymentReference(reference);
+  if (!order) return { ignored: true, reason: "order_not_found" };
+
+  // Quick idempotency short-circuit (server-side verification below is still the source of truth).
+  if (order.payment.status === PAYMENT_STATUSES.SUCCESS && order.payment.reference === reference) {
+    // Still safe to re-run verification/idempotent path; but avoid unnecessary external call.
+    return { ok: true, idempotent: true };
+  }
+
+  // Always verify with Paystack API for source-of-truth (amount/currency/status).
+  // Never trust webhook payload alone to mark an order as paid.
+  try {
+    const result = await applyPaymentVerification(reference);
+    return { ok: true, verified: result.verified, orderReference: result.order.reference };
+  } catch (err: any) {
+    const status = Number(err?.statusCode || err?.status || 0);
+    const message = String(err?.message || "");
+    // Permanent mismatches: acknowledge so Paystack does not retry forever; do not mark paid.
+    if (status === 400 && /amount does not match|unexpected payment currency/i.test(message)) {
+      return { ignored: true, reason: "verification_mismatch" };
+    }
+    if (status === 404) {
+      return { ignored: true, reason: "order_not_found" };
+    }
+    // Transient/unknown errors (Paystack API timeout, network, etc.): surface to controller for 5xx/retry.
+    throw err;
+  }
 }
 
 export async function getOrderByReference(reference: string) {

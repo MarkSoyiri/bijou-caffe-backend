@@ -76,13 +76,24 @@ export const retryPayment = asyncHandler(async (req: Request, res: Response) => 
 
 export const paystackWebhook = asyncHandler(async (req: Request, res: Response) => {
   const signature = req.headers["x-paystack-signature"];
-  const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from(JSON.stringify(req.body ?? {}));
-  const valid = verifyWebhookSignature(rawBody, typeof signature === "string" ? signature : undefined);
-  if (!valid) throw badRequest("Invalid webhook signature");
+  const rawBody = Buffer.isBuffer(req.body)
+    ? req.body
+    : Buffer.from(typeof req.body === "string" ? req.body : JSON.stringify(req.body ?? {}));
 
-  const payload = JSON.parse(rawBody.toString("utf8"));
-  await svc.handlePaystackWebhook(payload);
-  return res.status(200).json({ received: true });
+  const valid = verifyWebhookSignature(rawBody, typeof signature === "string" ? signature : undefined);
+  if (!valid) {
+    return res.status(400).json({ ok: false, error: { code: "INVALID_SIGNATURE", message: "Invalid webhook signature" } });
+  }
+
+  let payload: any;
+  try {
+    payload = JSON.parse(rawBody.toString("utf8"));
+  } catch {
+    return res.status(400).json({ ok: false, error: { code: "INVALID_PAYLOAD", message: "Invalid webhook payload" } });
+  }
+
+  const result = await svc.handlePaystackWebhook(payload);
+  return res.status(200).json({ received: true, ...(result || {}) });
 });
 
 export const getMyOrders = asyncHandler(async (req: Request, res: Response) => {

@@ -29,9 +29,13 @@ export function createApp() {
   app.set("trust proxy", 1);
   app.use(helmet());
   app.use(requestLogger);
-  // Paystack webhook requires raw body for signature verification.
-  app.use("/api/v1/payments/webhook/paystack", express.raw({ type: "application/json" }));
-  app.use(express.json({ limit: "1mb" }));
+  // Paystack webhook requires raw body for signature verification (covers /webhook and /webhook/paystack).
+  app.use("/api/v1/payments/webhook", express.raw({ type: "application/json" }));
+  const jsonParser = express.json({ limit: "1mb" });
+  app.use((req, res, next) => {
+    if (req.originalUrl.startsWith("/api/v1/payments/webhook")) return next();
+    return jsonParser(req, res, next);
+  });
   app.use(cookieParser());
 
   const origins = env.CORS_ORIGINS.split(",").map((s) => s.trim()).filter(Boolean);
