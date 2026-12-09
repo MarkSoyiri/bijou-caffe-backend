@@ -19,7 +19,7 @@
         "seed:experiences": "tsx src/scripts/seed-experiences.ts",
         "seed:example-event": "tsx src/scripts/seed-example-event.ts",
         "media:upload-cloudinary": "tsx src/scripts/upload-media-to-cloudinary.ts",
-        "setup:shared": "pnpm --dir packages/shared run build && rm -rf node_modules/@bijou/shared && mkdir -p node_modules/@bijou/shared && cp packages/shared/package.json node_modules/@bijou/shared/package.json && cp -r packages/shared/dist node_modules/@bijou/shared/dist"
+        "setup:shared": "pnpm --dir ../../packages/shared run build && rm -rf node_modules/@bijou/shared && mkdir -p node_modules/@bijou/shared && cp ../../packages/shared/package.json node_modules/@bijou/shared/package.json && cp -r ../../packages/shared/dist node_modules/@bijou/shared/dist"
     },
     "dependencies": {
         "@bijou/shared": "workspace:*",

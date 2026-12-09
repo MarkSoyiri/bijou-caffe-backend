@@ -1,5 +1,5 @@
-﻿import { createApp } from "../src/app.js";
-import { connectDb } from "../src/config/db.js";
+﻿import { createApp } from "../dist/app.js";
+import { connectDb } from "../dist/config/db.js";
 
 const app = createApp();
 let connected = false;
