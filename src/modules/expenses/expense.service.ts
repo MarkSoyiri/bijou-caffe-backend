@@ -99,7 +99,7 @@ export async function archiveExpense(id: string, actorId?: string | null) {
   const doc = await ExpenseModel.findById(id);
   if (!doc) throw notFound("Expense not found");
   doc.isArchived = true;
-  doc.updatedBy = actorId ? new mongoose.Types.ObjectId(actorId) as any : doc.updatedBy;
+  doc.updatedBy = actorId ? new mongoose.Types.ObjectId(actorId) : null;
   await doc.save();
   return { expense: mapExpense(doc) };
 }

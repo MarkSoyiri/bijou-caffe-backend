@@ -47,12 +47,16 @@ export const exportReport = asyncHandler(async (req: Request, res: Response) => 
     XLSX.utils.book_append_sheet(workbook, worksheet, "Report");
     const buffer = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" }) as Buffer;
     const filename = report.filename.replace(/\.csv$/i, ".xlsx");
+    res.status(200);
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
-    return res.send(buffer);
+    res.send(buffer);
+    return;
   }
 
+  res.status(200);
   res.setHeader("Content-Type", "text/csv; charset=utf-8");
   res.setHeader("Content-Disposition", `attachment; filename="${report.filename}"`);
-  return res.send("\uFEFF" + report.csv);
+  res.send("\uFEFF" + report.csv);
+  return;
 });

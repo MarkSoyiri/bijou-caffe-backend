@@ -13,6 +13,7 @@
         "test:watch": "vitest",
         "seed:admin": "tsx src/scripts/seed-admin.ts",
         "seed:rider": "tsx src/scripts/seed-rider.ts",
+        "seed:example-rider": "tsx src/scripts/seed-example-rider.ts",
         "seed:menu": "tsx src/scripts/seed-menu.ts",
         "seed:bolt-menu": "tsx src/scripts/seed-bolt-menu.ts",
         "seed:experiences": "tsx src/scripts/seed-experiences.ts",

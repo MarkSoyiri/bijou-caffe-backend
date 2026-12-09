@@ -42,7 +42,7 @@ export function tryGetIO() {
 export function createSocketServer(httpServer: HttpServer) {
   const env = getEnv();
   const origins = env.CORS_ORIGINS.split(",").map((s) => s.trim()).filter(Boolean);
-  const io = new Server(httpServer, {
+  const io = new Server(httpServer as unknown as ConstructorParameters<typeof Server>[0], {
     cors: { origin: origins, credentials: true },
   });
   ioRef = io;
