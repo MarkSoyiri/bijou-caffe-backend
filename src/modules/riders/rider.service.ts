@@ -59,11 +59,34 @@ export async function updateAvailability(userId: string, availability: string) {
 }
 
 export async function adminListRiders() {
+  // Self-heal: staff users created with role RIDER (via admin staff) may not have a Rider profile yet.
+  // Create missing Rider records so they appear in riders/dispatch and can be approved/assigned.
+  const riderUsers = await UserModel.find({ role: ROLES.RIDER }).select("_id accountStatus").lean();
+  if (riderUsers.length > 0) {
+    const existing = await RiderModel.find({ userId: { $in: riderUsers.map((u) => u._id) } }).select("userId").lean();
+    const existingSet = new Set(existing.map((r: any) => String(r.userId)));
+    const missing = riderUsers.filter((u: any) => !existingSet.has(String(u._id)));
+    if (missing.length > 0) {
+      await RiderModel.insertMany(
+        missing.map((u: any) => ({
+          userId: u._id,
+          vehicleType: null,
+          vehicleRegistration: null,
+          profilePhoto: null,
+          availability: RIDER_AVAILABILITY.OFFLINE,
+          accountStatus: u.accountStatus || ACCOUNT_STATUSES.ACTIVE,
+          approvalStatus: "PENDING",
+        })),
+        { ordered: false },
+      ).catch(() => null);
+    }
+  }
+
   const riders = await RiderModel.find().sort({ createdAt: -1 }).lean();
-  const userIds = riders.map(r => r.userId);
+  const userIds = riders.map((r) => r.userId);
   const users = await UserModel.find({ _id: { $in: userIds } }).lean();
-  const userMap = new Map(users.map(u => [String(u._id), u]));
-  const riderIds = riders.map(r => r._id);
+  const userMap = new Map(users.map((u) => [String(u._id), u]));
+  const riderIds = riders.map((r) => r._id);
   const [activeAgg, completedAgg, failedAgg] = await Promise.all([
     DeliveryModel.aggregate([{ $match: { riderId: { $in: riderIds }, status: { $in: ["ASSIGNED","ACCEPTED","RIDER_ARRIVED","COLLECTED","OUT_FOR_DELIVERY"] } } }, { $group: { _id: "$riderId", count: { $sum: 1 } } }]),
     DeliveryModel.aggregate([{ $match: { riderId: { $in: riderIds }, status: "DELIVERED" } }, { $group: { _id: "$riderId", count: { $sum: 1 } } }]),

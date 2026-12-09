@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { PERMISSIONS, ROLES, ACCOUNT_STATUSES, ROLE_PERMISSIONS } from "@bijou/shared";
+import { PERMISSIONS, ROLES, ACCOUNT_STATUSES, ROLE_PERMISSIONS, RIDER_AVAILABILITY } from "@bijou/shared";
 import { requirePermission } from "../../middleware/authorize.js";
 import { asyncHandler } from "../../utils/async-handler.js";
 import { ok } from "../../utils/response.js";
@@ -13,6 +13,7 @@ import { EmployeeProfileModel, EMPLOYEE_DEPARTMENTS, EMPLOYMENT_TYPES, EMPLOYMEN
 import { LeaveRequestModel, LEAVE_STATUSES } from "./leave-request.model.js";
 import { StaffAvailabilityModel, StaffClockRecordModel, AVAILABILITY_STATUSES, AVAILABILITY_TYPES } from "./staff-availability.model.js";
 import { AuditLogModel } from "../audit/audit.model.js";
+import { RiderModel } from "../riders/rider.model.js";
 
 export const adminStaffRouter = Router();
 
@@ -131,6 +132,28 @@ async function ensureEmployeeProfile(user: any, patch: any = {}) {
   });
 }
 
+async function ensureRiderProfileForStaffUser(user: any) {
+  if (user.role !== ROLES.RIDER) return null;
+  const existing = await RiderModel.findOne({ userId: user._id });
+  if (existing) {
+    // Keep account status in sync; do not override approval/availability decisions made in Riders admin.
+    if (existing.accountStatus !== user.accountStatus) {
+      existing.accountStatus = user.accountStatus;
+      await existing.save();
+    }
+    return existing;
+  }
+  return RiderModel.create({
+    userId: user._id,
+    vehicleType: null,
+    vehicleRegistration: null,
+    profilePhoto: null,
+    availability: RIDER_AVAILABILITY.OFFLINE,
+    accountStatus: user.accountStatus || ACCOUNT_STATUSES.ACTIVE,
+    approvalStatus: "PENDING",
+  });
+}
+
 /** Role management (read/assign). Custom roles are not supported by the current static RBAC architecture. */
 adminStaffRouter.get("/roles", requirePermission(PERMISSIONS.ADMIN_STAFF_READ), asyncHandler(async (_req, res) => {
   const roles = Object.values(ROLES).map((role) => ({
@@ -159,6 +182,7 @@ adminStaffRouter.post("/roles/assign", requirePermission(PERMISSIONS.ADMIN_STAFF
   await user.save();
   await AdminUserModel.findOneAndUpdate({ userId: user._id }, { adminRole: user.role, accountStatus: user.accountStatus, permissions: user.role === ROLES.ADMIN ? ["*"] : [] }, { upsert: true });
   await ensureEmployeeProfile(user, {});
+  await ensureRiderProfileForStaffUser(user);
   await recordAudit({ actor: req.authUser as any, action: "STAFF_ROLE_ASSIGN", resourceType: "User", resourceId: String(user._id), before, after: { role: user.role } });
   return ok(res, { staff: await buildStaffView(user.toObject()) });
 }));
@@ -457,6 +481,8 @@ adminStaffRouter.post("/", requirePermission(PERMISSIONS.ADMIN_STAFF_MANAGE), as
     { upsert: true, new: true }
   );
 
+  await ensureRiderProfileForStaffUser(user);
+
   await recordAudit({ actor: req.authUser as any, action: existing ? "STAFF_LINK_EXISTING_USER" : "STAFF_CREATE", resourceType: "User", resourceId: String(user._id), after: { id: String(user._id), email: user.email, role: user.role, employeeId: (profile as any).employeeId } });
   return ok(res, { staff: await buildStaffView(user.toObject()) }, existing ? 200 : 201);
 }));
@@ -502,6 +528,8 @@ adminStaffRouter.patch("/:id", requirePermission(PERMISSIONS.ADMIN_STAFF_MANAGE)
     await ensureEmployeeProfile(user);
   }
 
+  await ensureRiderProfileForStaffUser(user);
+
   await recordAudit({ actor: req.authUser as any, action: "STAFF_UPDATE", resourceType: "User", resourceId: id, before, after: { role: user.role, accountStatus: user.accountStatus, fullName: user.fullName, phone: user.phone } });
   if (before.role !== user.role) {
     await recordAudit({ actor: req.authUser as any, action: "STAFF_ROLE_CHANGE", resourceType: "User", resourceId: id, before: { role: before.role }, after: { role: user.role } });
@@ -523,6 +551,7 @@ adminStaffRouter.post("/:id/status", requirePermission(PERMISSIONS.ADMIN_STAFF_M
   // keep profile employmentStatus in sync for common cases
   const employmentStatus = parsed.data.accountStatus === ACCOUNT_STATUSES.ACTIVE ? "ACTIVE" : parsed.data.accountStatus === ACCOUNT_STATUSES.SUSPENDED ? "SUSPENDED" : "INACTIVE";
   await EmployeeProfileModel.findOneAndUpdate({ userId: user._id }, { $set: { employmentStatus } });
+  await ensureRiderProfileForStaffUser(user);
   await recordAudit({ actor: req.authUser as any, action: "STAFF_STATUS_CHANGE", resourceType: "User", resourceId: String(user._id), before, after: { accountStatus: user.accountStatus, employmentStatus } });
   return ok(res, { staff: await buildStaffView(user.toObject()) });
 }));
