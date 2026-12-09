@@ -3,7 +3,7 @@
   "buildCommand": "pnpm run vercel-build",
   "functions": {
     "api/index.js": {
-      "includeFiles": "dist/**"
+      "includeFiles": "{dist/**,node_modules/@bijou/shared/**,packages/shared/**}"
     }
   },
   "rewrites": [
