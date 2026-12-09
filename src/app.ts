@@ -9,6 +9,7 @@ import { errorHandler, notFoundHandler } from "./middleware/error-handler.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
 import { adminRouter } from "./modules/admins/admin.routes.js";
 import { riderRouter } from "./modules/riders/rider.routes.js";
+import { notificationRouter } from "./modules/notifications/notification.routes.js";
 import { productRouter } from "./modules/products/product.routes.js";
 import { menuRouter } from "./modules/menu/menu.routes.js";
 import { eventRouter } from "./modules/events/event.routes.js";
@@ -89,6 +90,8 @@ export function createApp() {
   app.use("/api/v1/auth/register", authLimiter);
   app.use("/api/v1/auth/login", authLimiter);
   app.use("/api/v1/auth/google", authLimiter);
+  app.use("/api/v1/auth/forgot-password", authLimiter);
+  app.use("/api/v1/auth/reset-password", authLimiter);
   app.use("/api/v1/auth", authRouter);
   app.use("/api/v1/menu", menuRouter);
   app.use("/api/v1/products", productRouter);
@@ -99,6 +102,7 @@ export function createApp() {
   app.use("/api/v1/payments", paymentRouter);
   app.use("/api/v1/settings", settingsRouter);
   app.use("/api/v1/contact", contactLimiter, contactRouter);
+  app.use("/api/v1/notifications", notificationRouter);
   app.use("/api/v1/admin", adminRouter);
   app.use("/api/v1/rider", riderRouter);
 

@@ -43,6 +43,10 @@ const envSchema = z.object({
   CLOUDINARY_API_KEY: z.string().optional().default(""),
   CLOUDINARY_API_SECRET: z.string().optional().default(""),
   CLOUDINARY_FOLDER: z.string().optional().default("bijou-caffe"),
+  PASSWORD_RESET_TTL_MINUTES: z.coerce.number().int().positive().max(1440).default(30),
+  EMAIL_PROVIDER: z.enum(["none", "resend"]).default("none"),
+  EMAIL_FROM: z.string().optional().default(""),
+  RESEND_API_KEY: z.string().optional().default(""),
 });
 
 export type Env = z.infer<typeof envSchema>;

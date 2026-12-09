@@ -900,8 +900,10 @@ export async function applyPaymentVerification(reference: string) {
     await emitOrderNotification("PAYMENT_SUCCESSFUL", { orderReference: order.reference, userId: order.userId?.toString() ?? null, phone: order.customer.phone, email: order.customer.email });
   } else if (nextPaymentStatus === PAYMENT_STATUSES.FAILED) {
     try { await releasePromotionForPaymentReference(reference, "PAYMENT_FAILED"); } catch { /* best effort */ }
+    await emitOrderNotification("PAYMENT_FAILED", { orderReference: order.reference, userId: order.userId?.toString() ?? null, phone: order.customer.phone, email: order.customer.email });
   } else if (nextPaymentStatus === PAYMENT_STATUSES.ABANDONED) {
     try { await releasePromotionForPaymentReference(reference, "PAYMENT_ABANDONED"); } catch { /* best effort */ }
+    await emitOrderNotification("PAYMENT_FAILED", { orderReference: order.reference, userId: order.userId?.toString() ?? null, phone: order.customer.phone, email: order.customer.email, reason: "Payment was not completed." });
   }
   return { order: mapOrder(order), verified: nextPaymentStatus === PAYMENT_STATUSES.SUCCESS };
 }
@@ -1375,7 +1377,7 @@ export async function updateOrderStatus(reference: string, status: OrderStatus, 
   if (status === ORDER_STATUSES.READY_FOR_PICKUP && doc.fulfilmentType === FULFILMENT_TYPES.DELIVERY) {
     try { await ensureDeliveryForOrder(String(doc._id), { id: actor.id, role: actor.role }); } catch {}
   }
-  const notificationMap: Partial<Record<OrderStatus, "ORDER_CONFIRMED" | "ORDER_PREPARING" | "READY_FOR_PICKUP" | "RIDER_ASSIGNED" | "OUT_FOR_DELIVERY" | "ORDER_DELIVERED">> = {
+  const notificationMap: Partial<Record<OrderStatus, "ORDER_CONFIRMED" | "ORDER_PREPARING" | "READY_FOR_PICKUP" | "RIDER_ASSIGNED" | "OUT_FOR_DELIVERY" | "ORDER_DELIVERED" | "ORDER_CANCELLED" | "DELIVERY_FAILED">> = {
     [ORDER_STATUSES.CONFIRMED]: "ORDER_CONFIRMED",
     [ORDER_STATUSES.PREPARING]: "ORDER_PREPARING",
     [ORDER_STATUSES.READY_FOR_PICKUP]: "READY_FOR_PICKUP",
@@ -1383,9 +1385,11 @@ export async function updateOrderStatus(reference: string, status: OrderStatus, 
     [ORDER_STATUSES.RIDER_ASSIGNED]: "RIDER_ASSIGNED",
     [ORDER_STATUSES.OUT_FOR_DELIVERY]: "OUT_FOR_DELIVERY",
     [ORDER_STATUSES.DELIVERED]: "ORDER_DELIVERED",
+    [ORDER_STATUSES.CANCELLED]: "ORDER_CANCELLED",
+    [ORDER_STATUSES.DELIVERY_FAILED]: "DELIVERY_FAILED",
   };
   const evt = notificationMap[status];
-  if (evt) await emitOrderNotification(evt, { orderReference: doc.reference, userId: doc.userId?.toString() ?? null, phone: doc.customer.phone, email: doc.customer.email });
+  if (evt) await emitOrderNotification(evt, { orderReference: doc.reference, userId: doc.userId?.toString() ?? null, phone: doc.customer.phone, email: doc.customer.email, reason: note?.trim() || null });
   return { order: mapOrder(doc) };
 }
 

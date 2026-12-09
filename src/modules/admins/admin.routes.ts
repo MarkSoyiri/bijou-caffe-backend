@@ -22,6 +22,7 @@ import { adminPromotionRouter } from "../promotions/admin-promotion.routes.js";
 import { adminExpenseRouter } from "../expenses/admin-expense.routes.js";
 import { adminFinanceRouter } from "../finance/admin-finance.routes.js";
 import { adminContactRouter } from "../contact/admin-contact.routes.js";
+import { adminNotificationRouter } from "../notifications/admin-notification.routes.js";
 
 export const adminRouter = Router();
 
@@ -58,3 +59,4 @@ adminRouter.use("/audit-logs", adminAuditRouter);
 adminRouter.use("/media", adminMediaRouter);
 adminRouter.use("/promotions", adminPromotionRouter);
 adminRouter.use("/contact-messages", adminContactRouter);
+adminRouter.use("/notifications", adminNotificationRouter);

@@ -1,0 +1,107 @@
+﻿import type { Request, Response } from "express";
+import mongoose from "mongoose";
+import { NOTIFICATION_CHANNELS } from "@bijou/shared";
+import { asyncHandler } from "../../utils/async-handler.js";
+import { ok } from "../../utils/response.js";
+import { badRequest } from "../../utils/errors.js";
+import { NotificationModel } from "./notification.model.js";
+
+function mapNotification(doc: any) {
+  return {
+    id: String(doc._id),
+    userId: doc.userId ? String(doc.userId) : null,
+    type: doc.type,
+    title: doc.title,
+    message: doc.message,
+    orderReference: doc.orderReference ?? null,
+    channel: doc.channel,
+    status: doc.status,
+    readAt: doc.readAt ? new Date(doc.readAt).toISOString() : null,
+    providerRef: doc.providerRef ?? null,
+    failureReason: doc.failureReason ?? null,
+    createdAt: new Date(doc.createdAt).toISOString(),
+    updatedAt: new Date(doc.updatedAt).toISOString(),
+  };
+}
+
+export const listMyNotifications = asyncHandler(async (req: Request, res: Response) => {
+  const userId = req.authUser!.id;
+  const page = Math.max(1, Number(req.query.page ?? 1) || 1);
+  const limit = Math.min(50, Math.max(1, Number(req.query.limit ?? 20) || 20));
+  const skip = (page - 1) * limit;
+
+  const filter = { userId, channel: NOTIFICATION_CHANNELS.IN_APP };
+  const [items, total, unreadCount] = await Promise.all([
+    NotificationModel.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+    NotificationModel.countDocuments(filter),
+    NotificationModel.countDocuments({ ...filter, readAt: null }),
+  ]);
+
+  return ok(res, {
+    notifications: items.map(mapNotification),
+    unreadCount,
+    pagination: { page, limit, total, pages: Math.ceil(total / limit) || 1 },
+  });
+});
+
+export const getMyUnreadCount = asyncHandler(async (req: Request, res: Response) => {
+  const userId = req.authUser!.id;
+  const unreadCount = await NotificationModel.countDocuments({ userId, channel: NOTIFICATION_CHANNELS.IN_APP, readAt: null });
+  return ok(res, { unreadCount });
+});
+
+export const markMyNotificationRead = asyncHandler(async (req: Request, res: Response) => {
+  const userId = req.authUser!.id;
+  const { id } = req.params;
+  if (!mongoose.isValidObjectId(id)) throw badRequest("Invalid notification id");
+  const doc = await NotificationModel.findOneAndUpdate(
+    { _id: id, userId, channel: NOTIFICATION_CHANNELS.IN_APP },
+    { $set: { readAt: new Date() } },
+    { new: true }
+  );
+  if (!doc) throw badRequest("Notification not found");
+  return ok(res, { notification: mapNotification(doc) });
+});
+
+export const markAllMyNotificationsRead = asyncHandler(async (req: Request, res: Response) => {
+  const userId = req.authUser!.id;
+  await NotificationModel.updateMany(
+    { userId, channel: NOTIFICATION_CHANNELS.IN_APP, readAt: null },
+    { $set: { readAt: new Date() } }
+  );
+  return ok(res, { message: "All notifications marked as read" });
+});
+
+export const getMyNotificationPreferences = asyncHandler(async (req: Request, res: Response) => {
+  const { UserModel } = await import("../users/user.model.js");
+  const user = await UserModel.findById(req.authUser!.id).select("notificationPreferences").lean();
+  const prefs = (user as any)?.notificationPreferences ?? {};
+  return ok(res, {
+    preferences: {
+      promotionalEmail: Boolean(prefs.promotionalEmail),
+      promotionalSms: Boolean(prefs.promotionalSms),
+      // Transactional/security notifications are always enabled.
+      transactionalEmail: true,
+      transactionalInApp: true,
+    },
+  });
+});
+
+export const updateMyNotificationPreferences = asyncHandler(async (req: Request, res: Response) => {
+  const { UserModel } = await import("../users/user.model.js");
+  const body = (req.body ?? {}) as { promotionalEmail?: unknown; promotionalSms?: unknown };
+  const updates: any = {};
+  if (typeof body.promotionalEmail === "boolean") updates["notificationPreferences.promotionalEmail"] = body.promotionalEmail;
+  if (typeof body.promotionalSms === "boolean") updates["notificationPreferences.promotionalSms"] = body.promotionalSms;
+  if (Object.keys(updates).length === 0) throw badRequest("No valid notification preferences provided");
+  const user = await UserModel.findByIdAndUpdate(req.authUser!.id, { $set: updates }, { new: true }).select("notificationPreferences").lean();
+  const prefs = (user as any)?.notificationPreferences ?? {};
+  return ok(res, {
+    preferences: {
+      promotionalEmail: Boolean(prefs.promotionalEmail),
+      promotionalSms: Boolean(prefs.promotionalSms),
+      transactionalEmail: true,
+      transactionalInApp: true,
+    },
+  });
+});

@@ -8,6 +8,10 @@ export interface UserDoc {
   passwordHash: string | null;
   role: Role;
   accountStatus: AccountStatus;
+  notificationPreferences?: {
+    promotionalEmail: boolean;
+    promotionalSms: boolean;
+  };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -22,6 +26,10 @@ const userSchema = new Schema<UserDoc>(
     passwordHash: { type: String, default: null, select: false },
     role: { type: String, enum: ALL_ROLES, required: true, index: true },
     accountStatus: { type: String, enum: Object.values(ACCOUNT_STATUSES), default: ACCOUNT_STATUSES.ACTIVE, index: true },
+    notificationPreferences: {
+      promotionalEmail: { type: Boolean, default: false },
+      promotionalSms: { type: Boolean, default: false },
+    },
   },
   { timestamps: true },
 );

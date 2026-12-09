@@ -11,6 +11,7 @@ import {
   setSessionCookie,
   toAuthUser,
 } from "./auth.service.js";
+import { requestPasswordReset, resetPasswordWithToken, validatePasswordResetToken } from "./password-reset.service.js";
 import { getEnv } from "../../config/env.js";
 
 export const register = asyncHandler(async (req: Request, res: Response) => {
@@ -63,4 +64,33 @@ export const google = asyncHandler(async (req: Request, res: Response) => {
 
 export const me = asyncHandler(async (req: Request, res: Response) => {
   return ok(res, { user: req.authUser });
+});
+
+export const forgotPassword = asyncHandler(async (req: Request, res: Response) => {
+  const { email } = req.body as { email: string };
+  const result = await requestPasswordReset({
+    email,
+    ipAddress: req.ip ?? null,
+    userAgent: req.get("user-agent") ?? null,
+  });
+  return ok(res, result);
+});
+
+export const validateResetToken = asyncHandler(async (req: Request, res: Response) => {
+  const token = String(req.query.token ?? "");
+  if (!token || token.length < 16) return ok(res, { valid: false });
+  const result = await validatePasswordResetToken(token);
+  return ok(res, result);
+});
+
+export const resetPassword = asyncHandler(async (req: Request, res: Response) => {
+  const { token, password } = req.body as { token: string; password: string };
+  const result = await resetPasswordWithToken({
+    token,
+    password,
+    ipAddress: req.ip ?? null,
+    userAgent: req.get("user-agent") ?? null,
+  });
+  clearSessionCookie(res);
+  return ok(res, result);
 });
