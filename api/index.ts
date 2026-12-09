@@ -1,19 +1,5 @@
-﻿import { createApp } from "../dist/app.js";
-import { connectDb } from "../dist/config/db.js";
+﻿import handler, { config } from "../dist/vercel-handler.js";
 
-const app = createApp();
-let connected = false;
+export default handler;
+export { config };
 
-export default async function handler(req: any, res: any) {
-  if (!connected) {
-    await connectDb();
-    connected = true;
-  }
-  return app(req, res);
-}
-
-export const config = {
-  api: {
-    bodyParser: false,
-  },
-};
