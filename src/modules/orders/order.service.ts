@@ -28,12 +28,14 @@ import { finalizePromotionForPaymentReference, findBestAutomaticPromotion, relea
 
 function mapDeliveryMapLocation(mapLocation: any) {
   if (!mapLocation || typeof mapLocation.lat !== "number" || typeof mapLocation.lng !== "number") return null;
+  const label = typeof mapLocation.label === "string" && mapLocation.label.trim() ? mapLocation.label.trim().slice(0, 300) : null;
   return {
     lat: mapLocation.lat,
     lng: mapLocation.lng,
     accuracy: typeof mapLocation.accuracy === "number" ? mapLocation.accuracy : null,
     source: mapLocation.source === "GPS" || mapLocation.source === "MAP" ? mapLocation.source : null,
     capturedAt: mapLocation.capturedAt ? new Date(mapLocation.capturedAt).toISOString() : null,
+    label,
   };
 }
 
@@ -571,6 +573,7 @@ export async function createCheckout(input: CreateCheckoutInput, userId: string)
                 accuracy: typeof input.delivery.mapLocation.accuracy === "number" ? input.delivery.mapLocation.accuracy : null,
                 source: input.delivery.mapLocation.source === "MAP" ? "MAP" : "GPS",
                 capturedAt: input.delivery.mapLocation.capturedAt ? new Date(input.delivery.mapLocation.capturedAt) : new Date(),
+                label: typeof (input.delivery.mapLocation as any).label === "string" && (input.delivery.mapLocation as any).label.trim() ? String((input.delivery.mapLocation as any).label).trim().slice(0, 300) : null,
               }
             : null,
         }

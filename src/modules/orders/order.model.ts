@@ -48,6 +48,7 @@ export interface DeliveryMapLocationDoc {
   accuracy: number | null;
   source: "GPS" | "MAP" | null;
   capturedAt: Date | null;
+  label: string | null;
 }
 
 export interface DeliveryDetailsDoc {
@@ -211,6 +212,7 @@ const deliverySchema = new Schema<DeliveryDetailsDoc>(
           accuracy: { type: Number, default: null, min: 0 },
           source: { type: String, enum: ["GPS", "MAP"], default: null },
           capturedAt: { type: Date, default: null },
+          label: { type: String, default: null, trim: true, maxlength: 300 },
         },
         { _id: false },
       ),
