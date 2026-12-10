@@ -102,6 +102,13 @@ export const getMyOrders = asyncHandler(async (req: Request, res: Response) => {
   return ok(res, data);
 });
 
+function stripDeliveryLocation<T extends { order?: any }>(data: T): T {
+  if (data?.order?.delivery?.mapLocation) {
+    data.order = { ...data.order, delivery: { ...data.order.delivery, mapLocation: null } };
+  }
+  return data;
+}
+
 export const getOrderByReference = asyncHandler(async (req: Request, res: Response) => {
   const reference = String(req.params.reference || "");
   if (!reference) throw badRequest("Order reference is required");
@@ -111,7 +118,10 @@ export const getOrderByReference = asyncHandler(async (req: Request, res: Respon
   if (user) {
     const isOwner = data.order.userId === user.id;
     const isPrivileged = ["ADMIN", "MANAGER", "KITCHEN_STAFF"].includes(user.role);
-    if (isOwner || isPrivileged) return ok(res, data);
+    if (isOwner || isPrivileged) {
+      if (user.role === "KITCHEN_STAFF") return ok(res, stripDeliveryLocation(data));
+      return ok(res, data);
+    }
   }
   // For non-owner, return tracking-safe data
   const tracking = await svc.getOrderTracking(reference, user ? { id: user.id, role: user.role } : null);
@@ -124,6 +134,7 @@ export const getTracking = asyncHandler(async (req: Request, res: Response) => {
   const user = req.authUser ? { id: req.authUser.id, role: req.authUser.role } : null;
   const guestPhone = typeof req.query.phone === "string" ? req.query.phone : undefined;
   const data = await svc.getOrderTracking(reference, user, guestPhone);
+  if (user?.role === "KITCHEN_STAFF") return ok(res, stripDeliveryLocation(data as any));
   return ok(res, data);
 });
 

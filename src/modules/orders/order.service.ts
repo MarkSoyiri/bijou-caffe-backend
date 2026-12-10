@@ -26,7 +26,19 @@ import { emitOrderNotification } from "../notifications/notification.service.js"
 import { ensureDeliveryForOrder, getDeliveryTrackingForOrder } from "../deliveries/delivery.service.js";
 import { finalizePromotionForPaymentReference, findBestAutomaticPromotion, releasePromotionForPaymentReference, reservePromotionForCheckout, validatePromotionForPricing } from "../promotions/promotion.service.js";
 
-function mapOrder(doc: OrderDocument, deliveryInfo?: any): Order {
+function mapDeliveryMapLocation(mapLocation: any) {
+  if (!mapLocation || typeof mapLocation.lat !== "number" || typeof mapLocation.lng !== "number") return null;
+  return {
+    lat: mapLocation.lat,
+    lng: mapLocation.lng,
+    accuracy: typeof mapLocation.accuracy === "number" ? mapLocation.accuracy : null,
+    source: mapLocation.source === "GPS" || mapLocation.source === "MAP" ? mapLocation.source : null,
+    capturedAt: mapLocation.capturedAt ? new Date(mapLocation.capturedAt).toISOString() : null,
+  };
+}
+
+function mapOrder(doc: OrderDocument, deliveryInfo?: any, options?: { includeDeliveryLocation?: boolean }): Order {
+  const includeDeliveryLocation = options?.includeDeliveryLocation !== false;
   return {
     id: doc._id.toString(),
     reference: doc.reference,
@@ -45,7 +57,7 @@ function mapOrder(doc: OrderDocument, deliveryInfo?: any): Order {
           area: doc.delivery.area ?? null,
           landmark: doc.delivery.landmark ?? null,
           instructions: doc.delivery.instructions ?? null,
-          mapLocation: doc.delivery.mapLocation ?? null,
+          mapLocation: includeDeliveryLocation ? mapDeliveryMapLocation(doc.delivery.mapLocation) : null,
         }
       : null,
     pickup: doc.pickup ? { location: doc.pickup.location, pickupTime: doc.pickup.pickupTime ?? null } : null,
@@ -552,7 +564,15 @@ export async function createCheckout(input: CreateCheckoutInput, userId: string)
           area: input.delivery?.area?.trim() || null,
           landmark: input.delivery?.landmark?.trim() || null,
           instructions: input.delivery?.instructions?.trim() || null,
-          mapLocation: input.delivery?.mapLocation ?? null,
+          mapLocation: input.delivery?.mapLocation
+            ? {
+                lat: input.delivery.mapLocation.lat,
+                lng: input.delivery.mapLocation.lng,
+                accuracy: typeof input.delivery.mapLocation.accuracy === "number" ? input.delivery.mapLocation.accuracy : null,
+                source: input.delivery.mapLocation.source === "MAP" ? "MAP" : "GPS",
+                capturedAt: input.delivery.mapLocation.capturedAt ? new Date(input.delivery.mapLocation.capturedAt) : new Date(),
+              }
+            : null,
         }
       : null;
   if (input.fulfilmentType === FULFILMENT_TYPES.DELIVERY && !delivery?.address) {
@@ -1149,14 +1169,23 @@ export async function getOrderTracking(reference: string, user?: { id: string; r
     }
   }
   const extras = await getDeliveryTrackingForOrder(reference);
-  const tracking = { ...toPublicTracking(doc), ...extras };
-  if (isOwner || isPrivileged) return { order: mapOrder(doc), tracking, canViewFull: true };
+  const tracking = { ...toPublicTracking(doc), ...extras } as any;
+  if (isOwner || isPrivileged) {
+    const order = user?.role === ROLES.KITCHEN_STAFF
+      ? mapOrder(doc, undefined, { includeDeliveryLocation: false })
+      : mapOrder(doc);
+    // Only expose destination coordinates to owner/admin/manager/rider (not guest phone-verified, not kitchen).
+    if (user?.role !== ROLES.KITCHEN_STAFF) {
+      tracking.deliveryLocation = mapDeliveryMapLocation(doc.delivery?.mapLocation);
+    }
+    return { order, tracking, canViewFull: true };
+  }
   return { tracking, canViewFull: false };
 }
 
 export async function getMyOrders(userId: string) {
   const docs = await OrderModel.find({ userId }).sort({ createdAt: -1 }).limit(50);
-  return { orders: docs.map(mapOrder) };
+  return { orders: docs.map((doc) => mapOrder(doc)) };
 }
 
 export async function adminListOrders(query: {
@@ -1397,7 +1426,9 @@ export async function kitchenUpdateOrderStatus(reference: string, status: OrderS
   if (!KITCHEN_ALLOWED_TRANSITIONS.has(status)) {
     throw forbidden("Kitchen can only update preparation statuses");
   }
-  return updateOrderStatus(reference, status, actor, note);
+  const result = await updateOrderStatus(reference, status, actor, note);
+  if (result?.order?.delivery) result.order.delivery.mapLocation = null;
+  return result;
 }
 
 export async function kitchenListOrders() {
@@ -1412,7 +1443,7 @@ export async function kitchenListOrders() {
     orderStatus: { $in: statuses },
     "payment.status": PAYMENT_STATUSES.SUCCESS,
   }).sort({ createdAt: 1 }).limit(100);
-  return { orders: docs.map(mapOrder) };
+  return { orders: docs.map((doc) => mapOrder(doc, undefined, { includeDeliveryLocation: false })) };
 }
 
 export async function reconcileStalePendingPayments(options?: { olderThanMinutes?: number; limit?: number }) {
@@ -1512,7 +1543,7 @@ export async function getAdminDashboardStats(from?: string, to?: string) {
       averageOrderValuePesewas: Math.round(avgAgg[0]?.avg ?? 0),
       kitchenActiveOrders: kitchenActive,
     },
-    recentOrders: recentOrders.map(mapOrder),
+    recentOrders: recentOrders.map((doc) => mapOrder(doc)),
     popularItems: popularItems.map((i: any) => ({ name: i._id, quantity: i.quantity, revenuePesewas: i.revenuePesewas })),
     statusDistribution: statusDist.map((s: any) => ({ status: s._id, count: s.count })),
     dailyRevenue: dailyRevenue.map((d: any) => ({ date: d._id, revenuePesewas: d.revenuePesewas })),

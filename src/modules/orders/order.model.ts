@@ -42,6 +42,14 @@ export interface OrderStatusHistoryDoc {
   createdAt: Date;
 }
 
+export interface DeliveryMapLocationDoc {
+  lat: number;
+  lng: number;
+  accuracy: number | null;
+  source: "GPS" | "MAP" | null;
+  capturedAt: Date | null;
+}
+
 export interface DeliveryDetailsDoc {
   address: string;
   region: string | null;
@@ -49,7 +57,7 @@ export interface DeliveryDetailsDoc {
   area: string | null;
   landmark: string | null;
   instructions: string | null;
-  mapLocation: { lat: number; lng: number } | null;
+  mapLocation: DeliveryMapLocationDoc | null;
 }
 
 export interface PickupDetailsDoc {
@@ -196,7 +204,16 @@ const deliverySchema = new Schema<DeliveryDetailsDoc>(
     landmark: { type: String, default: null },
     instructions: { type: String, default: null },
     mapLocation: {
-      type: new Schema({ lat: Number, lng: Number }, { _id: false }),
+      type: new Schema(
+        {
+          lat: { type: Number, required: true, min: -90, max: 90 },
+          lng: { type: Number, required: true, min: -180, max: 180 },
+          accuracy: { type: Number, default: null, min: 0 },
+          source: { type: String, enum: ["GPS", "MAP"], default: null },
+          capturedAt: { type: Date, default: null },
+        },
+        { _id: false },
+      ),
       default: null,
     },
   },
