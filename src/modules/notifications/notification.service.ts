@@ -48,24 +48,24 @@ function getEventConfig(event: NotificationEvent, fulfilmentType?: string): Even
   const map: Record<NotificationEvent, EventConfig | null> = {
     ORDER_RECEIVED: {
       type: NOTIFICATION_TYPES.ORDER_PLACED,
-      title: "Order placed",
-      message: ({ orderReference }) => `Your order ${orderReference} has been placed successfully. We'll update you as it progresses.`,
+      title: "Your order has been received!",
+      message: ({ orderReference }) => `We’ve received your order ${orderReference}, but it isn’t confirmed yet. Please complete your payment to confirm your order.`,
       email: "ORDER_CONFIRMATION",
       sms: false,
       customerFacing: true,
     },
     PAYMENT_SUCCESSFUL: {
       type: NOTIFICATION_TYPES.PAYMENT_SUCCESS,
-      title: "Payment confirmed",
-      message: ({ orderReference }) => `Your payment for order ${orderReference} was confirmed successfully.`,
+      title: "Your order is confirmed!",
+      message: ({ orderReference }) => `Your payment for order ${orderReference} was successful and your order is now confirmed. We’re getting everything ready for you!`,
       email: "PAYMENT_CONFIRMATION",
       sms: false,
       customerFacing: true,
     },
     PAYMENT_FAILED: {
       type: NOTIFICATION_TYPES.PAYMENT_FAILED,
-      title: "Payment unsuccessful",
-      message: ({ orderReference }) => `Your payment for order ${orderReference} was not successful. You can retry payment from your order page.`,
+      title: "Payment not completed",
+      message: ({ orderReference }) => `Your payment for order ${orderReference} wasn’t completed. Your order is still saved, but it hasn’t been confirmed. Please try again to complete your order.`,
       email: "STATUS",
       sms: false,
       customerFacing: true,
@@ -240,6 +240,7 @@ async function sendEmailForEvent(params: {
       totalPesewas: params.order.totalPesewas,
       fulfilmentType: params.order.fulfilmentType,
       trackingUrl,
+      paymentUrl: trackingUrl,
       items: (params.order.items || []).map((i: any) => ({ name: i.name, quantity: i.quantity, lineTotalPesewas: i.lineTotalPesewas })),
     });
   } else if (params.config.email === "PAYMENT_CONFIRMATION") {

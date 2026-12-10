@@ -90,6 +90,7 @@ export function buildOrderConfirmationEmail(input: {
   totalPesewas: number;
   fulfilmentType: string;
   trackingUrl: string;
+  paymentUrl?: string;
   items: Array<{ name: string; quantity: number; lineTotalPesewas: number }>;
 }) {
   const name = escapeHtml(input.firstName || "there");
@@ -97,21 +98,23 @@ export function buildOrderConfirmationEmail(input: {
   const total = formatMoneyGhs(input.totalPesewas);
   const fulfilment = escapeHtml(input.fulfilmentType === "DELIVERY" ? "Delivery" : "Pickup");
   const trackingUrl = escapeHtml(input.trackingUrl);
+  const paymentUrl = escapeHtml(input.paymentUrl || input.trackingUrl);
   const rows = input.items.map((i) => `
       <tr>
         <td style="padding:8px 0;border-bottom:1px solid #f0f0ee;font-size:14px;color:#333;">${escapeHtml(i.name)} × ${i.quantity}</td>
         <td style="padding:8px 0;border-bottom:1px solid #f0f0ee;font-size:14px;color:#333;text-align:right;">${formatMoneyGhs(i.lineTotalPesewas)}</td>
       </tr>`).join("");
-  const subject = `Order confirmed (${input.orderReference}) - Bijou Caffe`;
+  const subject = `Your order has been received (${input.orderReference}) - Bijou Caffe`;
   const html = layout(`
     <p style="margin:0 0 16px;font-size:16px;line-height:1.7;">Hi ${name},</p>
-    <p style="margin:0 0 16px;font-size:15px;line-height:1.7;color:#333333;">We received your order. Here are your details:</p>
-    <p style="margin:0 0 16px;font-size:14px;line-height:1.7;"><strong>Order reference:</strong> ${ref}<br /><strong>Fulfilment:</strong> ${fulfilment}<br /><strong>Total:</strong> ${escapeHtml(total)}</p>
+    <p style="margin:0 0 10px;font-size:18px;line-height:1.4;font-weight:700;color:#111;">Your order has been received!</p>
+    <p style="margin:0 0 16px;font-size:15px;line-height:1.7;color:#333333;">We’ve received your order, but it isn’t confirmed yet. Please complete your payment to confirm your order.</p>
+    <p style="margin:0 0 16px;font-size:14px;line-height:1.7;"><strong>Order reference:</strong> ${ref}<br /><strong>Payment status:</strong> Awaiting Payment<br /><strong>Fulfilment:</strong> ${fulfilment}<br /><strong>Amount due:</strong> ${escapeHtml(total)}</p>
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 16px;">${rows}</table>
-    <p style="margin:0 0 24px;font-size:15px;font-weight:700;color:#111;">Total: ${escapeHtml(total)}</p>
-    <p style="margin:0;"><a href="${trackingUrl}" style="display:inline-block;background:#1f7a4d;color:#ffffff;text-decoration:none;padding:14px 22px;border-radius:10px;font-weight:700;font-size:14px;">Track Order</a></p>
-  `, `Your Bijou Caffe order ${input.orderReference} has been placed.`);
-  const text = `Hi ${input.firstName || "there"},\n\nYour Bijou Caffe order ${input.orderReference} was placed.\nFulfilment: ${fulfilment}\nTotal: ${total}\nTrack: ${input.trackingUrl}`;
+    <p style="margin:0 0 24px;font-size:15px;font-weight:700;color:#111;">Amount due: ${escapeHtml(total)}</p>
+    <p style="margin:0;"><a href="${paymentUrl}" style="display:inline-block;background:#1f7a4d;color:#ffffff;text-decoration:none;padding:14px 22px;border-radius:10px;font-weight:700;font-size:14px;">Complete Payment</a></p>
+  `, `We received your Bijou Caffe order ${input.orderReference}. Complete payment to confirm it.`);
+  const text = `Hi ${input.firstName || "there"},\n\nYour order has been received!\nWe’ve received your order ${input.orderReference}, but it isn’t confirmed yet. Please complete your payment to confirm your order.\n\nOrder reference: ${input.orderReference}\nPayment status: Awaiting Payment\nFulfilment: ${fulfilment}\nAmount due: ${total}\n\nComplete payment: ${input.paymentUrl || input.trackingUrl}`;
   return { subject, html, text };
 }
 
@@ -125,14 +128,15 @@ export function buildPaymentConfirmationEmail(input: {
   const ref = escapeHtml(input.orderReference);
   const amount = formatMoneyGhs(input.amountPesewas);
   const trackingUrl = escapeHtml(input.trackingUrl);
-  const subject = `Payment confirmed (${input.orderReference}) - Bijou Caffe`;
+  const subject = `Your order is confirmed (${input.orderReference}) - Bijou Caffe`;
   const html = layout(`
     <p style="margin:0 0 16px;font-size:16px;line-height:1.7;">Hi ${name},</p>
-    <p style="margin:0 0 16px;font-size:15px;line-height:1.7;color:#333333;">Your payment has been confirmed.</p>
+    <p style="margin:0 0 10px;font-size:18px;line-height:1.4;font-weight:700;color:#111;">Your order is confirmed!</p>
+    <p style="margin:0 0 16px;font-size:15px;line-height:1.7;color:#333333;">Your payment was successful and your order is now confirmed. We’re getting everything ready for you!</p>
     <p style="margin:0 0 20px;font-size:14px;line-height:1.7;"><strong>Order reference:</strong> ${ref}<br /><strong>Amount paid:</strong> ${escapeHtml(amount)}</p>
     <p style="margin:0;"><a href="${trackingUrl}" style="display:inline-block;background:#1f7a4d;color:#ffffff;text-decoration:none;padding:14px 22px;border-radius:10px;font-weight:700;font-size:14px;">View Order</a></p>
-  `, `Payment confirmed for Bijou Caffe order ${input.orderReference}.`);
-  const text = `Hi ${input.firstName || "there"},\n\nPayment confirmed for order ${input.orderReference}.\nAmount paid: ${amount}\nView order: ${input.trackingUrl}`;
+  `, `Your Bijou Caffe order ${input.orderReference} is confirmed.`);
+  const text = `Hi ${input.firstName || "there"},\n\nYour order is confirmed!\nYour payment was successful and your order is now confirmed. We’re getting everything ready for you!\n\nOrder reference: ${input.orderReference}\nAmount paid: ${amount}\nView order: ${input.trackingUrl}`;
   return { subject, html, text };
 }
 
