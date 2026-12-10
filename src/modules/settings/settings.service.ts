@@ -91,6 +91,10 @@ export async function getPublicSettings() {
       cafeInfo: s?.cafeInfo ?? DEFAULTS.cafeInfo,
       contact: s?.contact ?? DEFAULTS.contact,
       openingHours: Array.isArray(s?.openingHours) ? s.openingHours : [],
+      delivery: {
+        enabled: s?.delivery?.enabled ?? DEFAULTS.delivery.enabled,
+        baseFeePesewas: Math.max(0, Number(s?.delivery?.baseFeePesewas ?? DEFAULTS.delivery.baseFeePesewas ?? 0)),
+      },
     },
   };
 }
