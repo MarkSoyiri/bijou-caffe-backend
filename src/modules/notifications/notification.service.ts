@@ -6,6 +6,7 @@ import { NotificationModel } from "./notification.model.js";
 import { getEmailProvider } from "./email.provider.js";
 import { getSmsProvider } from "./sms.provider.js";
 import { buildOrderConfirmationEmail, buildOrderStatusEmail, buildPaymentConfirmationEmail } from "./templates.js";
+import { sendPushToRoles, sendPushToUser } from "./push.service.js";
 import { UserModel } from "../users/user.model.js";
 import { OrderModel } from "../orders/order.model.js";
 
@@ -192,7 +193,7 @@ async function createDedupeRecord(input: {
   message: string;
   orderReference: string | null;
   orderId: string | null;
-  channel: "IN_APP" | "EMAIL" | "SMS";
+  channel: "IN_APP" | "EMAIL" | "SMS" | "PUSH";
   status: "PENDING" | "SENT" | "FAILED" | "SKIPPED";
   dedupeKey: string;
   providerRef?: string | null;
@@ -266,6 +267,45 @@ async function sendEmailForEvent(params: {
 async function sendSmsForEvent(params: { to: string; message: string }) {
   const smsProvider = getSmsProvider();
   return smsProvider.send({ to: params.to, body: params.message });
+}
+
+async function sendRolePushDeduped(params: {
+  roles: string[];
+  title: string;
+  body: string;
+  url: string;
+  tag?: string;
+  orderReference?: string | null;
+  orderId?: string | null;
+  type: string;
+  dedupeDiscriminator: string;
+}) {
+  const dedupeKey = `push:${params.type}:${params.dedupeDiscriminator}:roles:${params.roles.slice().sort().join(",")}`;
+  const record = await createDedupeRecord({
+    userId: null,
+    type: params.type,
+    title: params.title,
+    message: params.body,
+    orderReference: params.orderReference ?? null,
+    orderId: params.orderId ?? null,
+    channel: NOTIFICATION_CHANNELS.PUSH,
+    status: NOTIFICATION_DELIVERY_STATUSES.PENDING,
+    dedupeKey,
+  });
+  if (!record) return { sent: 0, failed: 0, skipped: 0 };
+  const result = await sendPushToRoles(params.roles, {
+    title: params.title,
+    body: params.body,
+    url: params.url,
+    tag: params.tag,
+    orderReference: params.orderReference ?? undefined,
+    type: params.type,
+  });
+  await NotificationModel.updateOne(
+    { _id: record._id },
+    { $set: { status: result.sent > 0 ? NOTIFICATION_DELIVERY_STATUSES.SENT : NOTIFICATION_DELIVERY_STATUSES.SKIPPED, failureReason: result.sent > 0 ? null : "No active push subscriptions" } }
+  );
+  return result;
 }
 
 export async function emitOrderNotification(event: NotificationEvent, payload: EventPayload) {
@@ -368,6 +408,86 @@ export async function emitOrderNotification(event: NotificationEvent, payload: E
           );
         }
       }
+    }
+
+    // Web Push (non-blocking for the order flow; failures are handled inside push service).
+    const pushUrl = buildTrackingUrl(payload.orderReference);
+    const pushTag = `bijou-${config.type}-${dedupeDiscriminator}`;
+
+    // Customer push (existing in-app target user).
+    if (userId && config.customerFacing) {
+      const pushDedupe = `push:${config.type}:${dedupeDiscriminator}:${userId}`;
+      const pushRecord = await createDedupeRecord({
+        userId,
+        type: config.type,
+        title: config.title,
+        message,
+        orderReference: payload.orderReference,
+        orderId,
+        channel: "PUSH" as any,
+        status: NOTIFICATION_DELIVERY_STATUSES.PENDING,
+        dedupeKey: pushDedupe,
+      });
+      if (pushRecord) {
+        const r = await sendPushToUser(userId, { title: config.title, body: message, url: pushUrl, tag: pushTag, orderReference: payload.orderReference, type: config.type });
+        await NotificationModel.updateOne(
+          { _id: pushRecord._id },
+          { $set: { status: r.sent > 0 ? NOTIFICATION_DELIVERY_STATUSES.SENT : NOTIFICATION_DELIVERY_STATUSES.SKIPPED, failureReason: r.sent > 0 ? null : "No active push subscription" } }
+        );
+      }
+    }
+
+    // Staff push for key operational events.
+    const adminOrderUrl = payload.orderReference ? `/admin/orders?ref=${encodeURIComponent(payload.orderReference)}` : "/admin/orders";
+    if (event === "ORDER_RECEIVED") {
+      await sendRolePushDeduped({
+        roles: ["ADMIN", "MANAGER"],
+        title: "New order received",
+        body: `Order ${payload.orderReference} was received and is awaiting payment/confirmation.`,
+        dedupeDiscriminator,
+        orderReference: payload.orderReference,
+        orderId,
+        type: config.type,
+        url: adminOrderUrl,
+        tag: pushTag,
+      });
+      await sendRolePushDeduped({
+        roles: ["KITCHEN", "ADMIN"],
+        title: "New order for kitchen",
+        body: `Order ${payload.orderReference} has been placed. Watch for payment confirmation before preparation.`,
+        dedupeDiscriminator,
+        orderReference: payload.orderReference,
+        orderId,
+        type: config.type,
+        url: "/admin/kitchen",
+        tag: `${pushTag}:kitchen`,
+      });
+    }
+    if (event === "PAYMENT_SUCCESSFUL") {
+      await sendRolePushDeduped({
+        roles: ["ADMIN", "MANAGER", "KITCHEN"],
+        title: "Payment confirmed",
+        body: `Order ${payload.orderReference} payment was confirmed.`,
+        dedupeDiscriminator,
+        orderReference: payload.orderReference,
+        orderId,
+        type: config.type,
+        url: adminOrderUrl,
+        tag: `${pushTag}:paid`,
+      });
+    }
+    if (event === "ORDER_CANCELLED" || event === "DELIVERY_FAILED") {
+      await sendRolePushDeduped({
+        roles: ["ADMIN", "MANAGER", "KITCHEN"],
+        title: event === "ORDER_CANCELLED" ? "Order cancelled" : "Delivery failed",
+        body: `Order ${payload.orderReference}: ${message}`,
+        dedupeDiscriminator,
+        orderReference: payload.orderReference,
+        orderId,
+        type: config.type,
+        url: adminOrderUrl,
+        tag: `${pushTag}:alert`,
+      });
     }
 
     logger.info({ notification: event, orderReference: payload.orderReference, userId: userId ?? null }, "order.notification");

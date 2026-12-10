@@ -71,6 +71,9 @@ export const adminRetryNotification = asyncHandler(async (req: Request, res: Res
   if (doc.channel === NOTIFICATION_CHANNELS.IN_APP) {
     throw badRequest("In-app notifications cannot be retried");
   }
+  if (doc.channel === (NOTIFICATION_CHANNELS as any).PUSH) {
+    throw badRequest("Push notifications cannot be retried manually; they are delivered automatically when the user/device is subscribed.");
+  }
   if (doc.status === NOTIFICATION_DELIVERY_STATUSES.SENT) {
     return ok(res, { notification: mapAdminNotification(doc), message: "Notification was already delivered" });
   }

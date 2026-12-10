@@ -17,6 +17,7 @@ import { RiderModel } from "../riders/rider.model.js";
 import { UserModel } from "../users/user.model.js";
 import { BusinessSettingsModel } from "../settings/business-settings.model.js";
 import { emitOrderNotification } from "../notifications/notification.service.js";
+import { sendPushToUser } from "../notifications/push.service.js";
 import { emitToAdmins, emitToOrder, emitToRiderUser, emitToUser } from "../../sockets/emitter.js";
 
 const DEFAULT_ASSIGNMENT_TIMEOUT_MS = 2 * 60 * 1000;
@@ -174,6 +175,14 @@ export async function assignDeliveryToRider(deliveryId: string, riderId: string,
 
   await syncOrderFromDelivery(delivery, actor, "Rider assigned");
   await emitOrderNotification("RIDER_ASSIGNED", { orderReference: delivery.orderReference });
+  await sendPushToUser(String(rider.userId), {
+    title: "New delivery assignment",
+    body: `Order ${delivery.orderReference} has been assigned to you.`,
+    url: "/rider/deliveries",
+    tag: `bijou-delivery-assigned-${String(delivery._id)}`,
+    orderReference: delivery.orderReference,
+    type: "RIDER_ASSIGNED",
+  });
   emitToRiderUser(String(rider.userId), "delivery:assigned", { delivery: mapDelivery(delivery) });
   emitToAdmins("delivery:updated", { delivery: mapDelivery(delivery) });
   emitToOrder(delivery.orderReference, "delivery:updated", { delivery: mapDelivery(delivery) });

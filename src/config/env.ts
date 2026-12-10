@@ -47,6 +47,9 @@ const envSchema = z.object({
   EMAIL_PROVIDER: z.enum(["none", "resend"]).default("none"),
   EMAIL_FROM: z.string().optional().default(""),
   RESEND_API_KEY: z.string().optional().default(""),
+  VAPID_PUBLIC_KEY: z.string().optional().default(""),
+  VAPID_PRIVATE_KEY: z.string().optional().default(""),
+  VAPID_SUBJECT: z.string().optional().default(""),
 });
 
 export type Env = z.infer<typeof envSchema>;

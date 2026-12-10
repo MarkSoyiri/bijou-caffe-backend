@@ -105,3 +105,45 @@ export const updateMyNotificationPreferences = asyncHandler(async (req: Request,
     },
   });
 });
+
+export const getVapidPublicKey = asyncHandler(async (_req: Request, res: Response) => {
+  const { getPublicVapidKey, isPushConfigured } = await import("./push.service.js");
+  return ok(res, { publicKey: getPublicVapidKey(), configured: isPushConfigured() });
+});
+
+export const getMyPushSubscriptionStatus = asyncHandler(async (req: Request, res: Response) => {
+  const { getPushSubscriptionStatus } = await import("./push.service.js");
+  const status = await getPushSubscriptionStatus(req.authUser!.id);
+  return ok(res, status);
+});
+
+export const subscribePush = asyncHandler(async (req: Request, res: Response) => {
+  const { savePushSubscription, isPushConfigured } = await import("./push.service.js");
+  if (!isPushConfigured()) throw badRequest("Push notifications are not configured on the server");
+  const body = (req.body ?? {}) as any;
+  const endpoint = typeof body?.endpoint === "string" ? body.endpoint.trim() : "";
+  const p256dh = typeof body?.keys?.p256dh === "string" ? body.keys.p256dh.trim() : "";
+  const auth = typeof body?.keys?.auth === "string" ? body.keys.auth.trim() : "";
+  if (!endpoint || !p256dh || !auth) throw badRequest("Invalid push subscription payload");
+  if (!/^https:\/\//i.test(endpoint)) throw badRequest("Invalid push subscription endpoint");
+  const saved = await savePushSubscription({
+    userId: req.authUser!.id,
+    role: req.authUser!.role,
+    endpoint,
+    keys: { p256dh, auth },
+    expirationTime: typeof body?.expirationTime === "number" ? body.expirationTime : null,
+    userAgent: String(req.headers["user-agent"] || "").slice(0, 500) || null,
+    deviceLabel: typeof body?.deviceLabel === "string" ? body.deviceLabel.slice(0, 120) : null,
+  });
+  return ok(res, { subscription: saved, message: "Push notifications enabled" });
+});
+
+export const unsubscribePush = asyncHandler(async (req: Request, res: Response) => {
+  const { removePushSubscription } = await import("./push.service.js");
+  const body = (req.body ?? {}) as any;
+  const endpoint = typeof body?.endpoint === "string" ? body.endpoint.trim() : "";
+  if (!endpoint) throw badRequest("Subscription endpoint is required");
+  const result = await removePushSubscription(req.authUser!.id, endpoint);
+  return ok(res, { ...result, message: "Push notifications disabled for this device" });
+});
+
