@@ -49,7 +49,7 @@ export async function getPublicCategories() {
 export async function getPublicMenu() {
   const [categories, products] = await Promise.all([
     CategoryModel.find({ isActive: true }).sort({ displayOrder: 1, name: 1 }),
-    ProductModel.find({ availability: "AVAILABLE", isArchived: { $ne: true } }).populate("categoryId").sort({ featured: -1, popular: -1, name: 1 }),
+    ProductModel.find({ isArchived: { $ne: true } }).populate("categoryId").sort({ featured: -1, popular: -1, name: 1 }),
   ]);
   const activeCategoryIds = new Set(categories.map((c) => String(c._id)));
   const visibleProducts = products.filter((p) => activeCategoryIds.has(String((p.categoryId as any)?._id ?? p.categoryId)));
@@ -72,9 +72,10 @@ export interface ProductListQuery {
 
 export async function listPublicProducts(query: ProductListQuery) {
   const filter: Record<string, any> = {
-    availability: "AVAILABLE",
     isArchived: { $ne: true },
   };
+  if (query.available === "true") filter.availability = "AVAILABLE";
+  if (query.available === "false") filter.availability = "UNAVAILABLE";
   if (query.featured === "true") filter.featured = true;
   if (query.popular === "true") filter.popular = true;
   if (query.signature === "true") filter.signature = true;
