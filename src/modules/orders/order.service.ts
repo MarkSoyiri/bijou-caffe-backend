@@ -897,6 +897,14 @@ export async function applyPaymentVerification(reference: string) {
         actorId: null as any,
         createdAt: verifiedAt,
       });
+    } else if (order.orderStatus === ORDER_STATUSES.CANCELLED) {
+      order.statusHistory.push({
+        status: ORDER_STATUSES.CANCELLED,
+        note: "Payment confirmed by Paystack after order cancellation; payment recorded for admin review/refund",
+        actorRole: "SYSTEM",
+        actorId: null as any,
+        createdAt: verifiedAt,
+      });
     }
   } else {
     // Only update current payment status when this is the current attempt.
@@ -928,6 +936,110 @@ export async function applyPaymentVerification(reference: string) {
   return { order: mapOrder(order), verified: nextPaymentStatus === PAYMENT_STATUSES.SUCCESS };
 }
 
+export async function expireStaleUnpaidOrders(options?: { olderThanMinutes?: number; limit?: number }) {
+  const envExpiry = Number(process.env.UNPAID_ORDER_EXPIRY_MINUTES || 120);
+  const olderThanMinutes = Math.max(15, options?.olderThanMinutes ?? (Number.isFinite(envExpiry) ? envExpiry : 120));
+  const limit = Math.min(200, Math.max(1, options?.limit ?? 100));
+  const cutoff = new Date(Date.now() - olderThanMinutes * 60_000);
+  const candidates = await OrderModel.find({
+    orderStatus: ORDER_STATUSES.PENDING_PAYMENT,
+    "payment.status": { $in: [PAYMENT_STATUSES.PENDING, PAYMENT_STATUSES.FAILED, PAYMENT_STATUSES.ABANDONED] },
+    createdAt: { $lte: cutoff },
+  }).sort({ createdAt: 1 }).limit(limit);
+
+  let expired = 0;
+  for (const order of candidates) {
+    const fresh = await OrderModel.findById(order._id);
+    if (!fresh) continue;
+    if (fresh.payment.status === PAYMENT_STATUSES.SUCCESS) continue;
+    if (fresh.orderStatus !== ORDER_STATUSES.PENDING_PAYMENT) continue;
+    // Do not expire if there is a very recent pending attempt still being verified.
+    const attempts = (fresh.payment.attempts ?? []) as any[];
+    const latest = attempts[attempts.length - 1];
+    if (latest?.status === PAYMENT_STATUSES.PENDING && latest?.initializedAt) {
+      const ageMs = Date.now() - new Date(latest.initializedAt).getTime();
+      if (ageMs < 10 * 60_000) continue; // give in-flight attempt a window
+    }
+    fresh.orderStatus = ORDER_STATUSES.CANCELLED;
+    fresh.statusHistory.push({
+      status: ORDER_STATUSES.CANCELLED,
+      note: `Unpaid order expired after ${olderThanMinutes} minutes`,
+      actorRole: "SYSTEM",
+      actorId: null as any,
+      createdAt: new Date(),
+    });
+    await fresh.save();
+    try { await releasePromotionForPaymentReference(fresh.payment.reference, "RESERVATION_EXPIRED"); } catch {}
+    expired += 1;
+  }
+  return { expired, checked: candidates.length, olderThanMinutes };
+}
+
+export async function cancelUnpaidOrder(reference: string, actor: { userId: string }) {
+  if (!actor?.userId) throw forbidden("Authentication required");
+  const order = await OrderModel.findOne({ reference });
+  if (!order) throw notFound("Order not found");
+
+  const isOwner = order.userId?.toString() === actor.userId;
+  if (!isOwner) throw forbidden("You do not have access to cancel this order");
+
+  if (order.payment.status === PAYMENT_STATUSES.SUCCESS) {
+    throw conflict("This order has already been paid and cannot be cancelled here");
+  }
+
+  // Expire stale unpaid order on access (configurable via UNPAID_ORDER_EXPIRY_MINUTES, default 120).
+  const envExpiry = Number(process.env.UNPAID_ORDER_EXPIRY_MINUTES || 120);
+  const expiryMs = Math.max(15, Number.isFinite(envExpiry) ? envExpiry : 120) * 60_000;
+  if (order.orderStatus === ORDER_STATUSES.PENDING_PAYMENT && Date.now() - new Date(order.createdAt).getTime() > expiryMs) {
+    const attempts = (order.payment.attempts ?? []) as any[];
+    const latest = attempts[attempts.length - 1];
+    const hasRecentPending = latest?.status === PAYMENT_STATUSES.PENDING && latest?.initializedAt && (Date.now() - new Date(latest.initializedAt).getTime() < 10 * 60_000);
+    if (!hasRecentPending) {
+      order.orderStatus = ORDER_STATUSES.CANCELLED;
+      order.statusHistory.push({ status: ORDER_STATUSES.CANCELLED, note: `Unpaid order expired after ${Math.max(15, Number.isFinite(envExpiry) ? envExpiry : 120)} minutes`, actorRole: "SYSTEM", actorId: null as any, createdAt: new Date() });
+      await order.save();
+      try { await releasePromotionForPaymentReference(order.payment.reference, "RESERVATION_EXPIRED"); } catch {}
+      return { order: mapOrder(order), expired: true };
+    }
+  }
+  if (order.orderStatus === ORDER_STATUSES.CANCELLED) {
+    return { order: mapOrder(order), alreadyCancelled: true };
+  }
+  if (order.orderStatus !== ORDER_STATUSES.PENDING_PAYMENT) {
+    throw conflict("Only unpaid pending orders can be cancelled");
+  }
+
+  // If the latest attempt is very fresh/pending, block blind cancellation and ask user to wait/refresh verification.
+  const attempts = (order.payment.attempts ?? []) as any[];
+  const latest = attempts[attempts.length - 1];
+  if (latest?.status === PAYMENT_STATUSES.PENDING && latest?.initializedAt) {
+    const ageMs = Date.now() - new Date(latest.initializedAt).getTime();
+    if (ageMs < 2 * 60_000) {
+      throw conflict("A payment attempt is still being processed. Please wait a moment and refresh payment status.");
+    }
+  }
+
+  order.orderStatus = ORDER_STATUSES.CANCELLED;
+  order.statusHistory.push({
+    status: ORDER_STATUSES.CANCELLED,
+    note: "Cancelled by customer before payment completion",
+    actorRole: ROLES.CUSTOMER,
+    actorId: actor.userId as any,
+    createdAt: new Date(),
+  });
+  // Mark current pending attempt as abandoned/cancelled locally (Paystack remains source of truth if it later succeeds).
+  if (latest && latest.status === PAYMENT_STATUSES.PENDING) {
+    latest.status = PAYMENT_STATUSES.ABANDONED;
+    latest.failureReason = latest.failureReason || "Cancelled by customer before completion";
+  }
+  if (order.payment.status === PAYMENT_STATUSES.PENDING) {
+    order.payment.status = PAYMENT_STATUSES.ABANDONED;
+  }
+  await order.save();
+  try { await releasePromotionForPaymentReference(order.payment.reference, "PAYMENT_ABANDONED"); } catch {}
+  return { order: mapOrder(order), cancelled: true };
+}
+
 export async function retryOrderPayment(reference: string, actor: { userId: string }) {
   if (!actor?.userId) throw forbidden("Authentication required");
   const order = await OrderModel.findOne({ reference });
@@ -940,6 +1052,21 @@ export async function retryOrderPayment(reference: string, actor: { userId: stri
 
   if (order.payment.status === PAYMENT_STATUSES.SUCCESS) {
     throw conflict("This order has already been paid");
+  }
+
+  // Expire stale unpaid order on access (configurable via UNPAID_ORDER_EXPIRY_MINUTES, default 120).
+  const envExpiryMinutes = Number(process.env.UNPAID_ORDER_EXPIRY_MINUTES || 120);
+  const expiryWindowMs = Math.max(15, Number.isFinite(envExpiryMinutes) ? envExpiryMinutes : 120) * 60_000;
+  if (order.orderStatus === ORDER_STATUSES.PENDING_PAYMENT && Date.now() - new Date(order.createdAt).getTime() > expiryWindowMs) {
+    const latestAttempt = ((order.payment.attempts ?? []) as any[]).slice(-1)[0];
+    const hasRecentPending = latestAttempt?.status === PAYMENT_STATUSES.PENDING && latestAttempt?.initializedAt && (Date.now() - new Date(latestAttempt.initializedAt).getTime() < 10 * 60_000);
+    if (!hasRecentPending) {
+      order.orderStatus = ORDER_STATUSES.CANCELLED;
+      order.statusHistory.push({ status: ORDER_STATUSES.CANCELLED, note: `Unpaid order expired after ${Math.max(15, Number.isFinite(envExpiryMinutes) ? envExpiryMinutes : 120)} minutes`, actorRole: "SYSTEM", actorId: null as any, createdAt: new Date() });
+      await order.save();
+      try { await releasePromotionForPaymentReference(order.payment.reference, "RESERVATION_EXPIRED"); } catch {}
+      throw conflict("This unpaid order has expired. Please place a new order.");
+    }
   }
   if (order.orderStatus === ORDER_STATUSES.CANCELLED || order.orderStatus === ORDER_STATUSES.COMPLETED || order.orderStatus === ORDER_STATUSES.DELIVERED || order.orderStatus === ORDER_STATUSES.CUSTOMER_COLLECTED) {
     throw conflict("This order is no longer eligible for payment");

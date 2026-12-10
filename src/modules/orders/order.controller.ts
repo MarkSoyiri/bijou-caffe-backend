@@ -74,6 +74,14 @@ export const retryPayment = asyncHandler(async (req: Request, res: Response) => 
   return ok(res, data);
 });
 
+export const cancelMyUnpaidOrder = asyncHandler(async (req: Request, res: Response) => {
+  if (!req.authUser) throw unauthorized();
+  const reference = String(req.params.reference || "");
+  if (!reference) throw badRequest("Order reference is required");
+  const data = await svc.cancelUnpaidOrder(reference, { userId: req.authUser.id });
+  return ok(res, data);
+});
+
 export const paystackWebhook = asyncHandler(async (req: Request, res: Response) => {
   const signature = req.headers["x-paystack-signature"];
   const rawBody = Buffer.isBuffer(req.body)
@@ -200,5 +208,6 @@ export const reconcileStalePayments = asyncHandler(async (req: Request, res: Res
   const olderThanMinutes = typeof req.body?.olderThanMinutes === "number" ? req.body.olderThanMinutes : undefined;
   const limit = typeof req.body?.limit === "number" ? req.body.limit : undefined;
   const data = await svc.reconcileStalePendingPayments({ olderThanMinutes, limit });
-  return ok(res, data);
+  const expiry = await svc.expireStaleUnpaidOrders({ olderThanMinutes, limit });
+  return ok(res, { ...data, expiry });
 });
