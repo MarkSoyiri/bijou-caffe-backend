@@ -1,4 +1,4 @@
-import webpush from "web-push";
+import * as webpush from "web-push";
 import { getEnv } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
 import { UserModel } from "../users/user.model.js";
