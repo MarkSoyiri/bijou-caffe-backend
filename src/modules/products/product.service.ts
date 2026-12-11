@@ -156,3 +156,9 @@ export async function adminArchiveProduct(id: string) {
   if (!product) throw notFound("Product not found");
   return { product: serializeProduct(product) };
 }
+
+export async function adminDeleteProduct(id: string) {
+  const product = await ProductModel.findByIdAndDelete(id);
+  if (!product) throw notFound("Product not found");
+  return { id, deleted: true };
+}

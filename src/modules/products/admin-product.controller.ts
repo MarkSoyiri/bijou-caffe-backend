@@ -32,6 +32,12 @@ export const adminUpdateProduct = asyncHandler(async (req: Request, res: Respons
 export const adminArchiveProduct = asyncHandler(async (req: Request, res: Response) => {
   const id = String(req.params.id || "");
   if (!id) throw badRequest("Product id is required");
+  const permanent = String(req.query.permanent || "").toLowerCase() === "true";
+  if (permanent) {
+    const data = await svc.adminDeleteProduct(id);
+    await recordAudit({ actor: req.authUser as any, action: "PRODUCT_DELETE", resourceType: "Product", resourceId: id, after: data as any });
+    return ok(res, data);
+  }
   const data = await svc.adminArchiveProduct(id);
   await recordAudit({ actor: req.authUser as any, action: "PRODUCT_ARCHIVE", resourceType: "Product", resourceId: id, after: data.product as any });
   return ok(res, data);
