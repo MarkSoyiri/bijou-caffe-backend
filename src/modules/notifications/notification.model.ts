@@ -9,6 +9,7 @@ const notificationSchema = new Schema(
     message: { type: String, required: true },
     orderReference: { type: String, default: null, index: true },
     orderId: { type: Schema.Types.ObjectId, ref: "Order", default: null },
+    actionUrl: { type: String, default: null },
     channel: { type: String, enum: Object.values(NOTIFICATION_CHANNELS), required: true, index: true },
     status: { type: String, enum: Object.values(NOTIFICATION_DELIVERY_STATUSES), required: true, default: NOTIFICATION_DELIVERY_STATUSES.PENDING, index: true },
     readAt: { type: Date, default: null, index: true },

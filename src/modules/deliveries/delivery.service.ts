@@ -16,7 +16,7 @@ import { OrderModel } from "../orders/order.model.js";
 import { RiderModel } from "../riders/rider.model.js";
 import { UserModel } from "../users/user.model.js";
 import { BusinessSettingsModel } from "../settings/business-settings.model.js";
-import { emitOrderNotification } from "../notifications/notification.service.js";
+import { emitOrderNotification, notifyUser } from "../notifications/notification.service.js";
 import { sendPushToUser } from "../notifications/push.service.js";
 import { emitToAdmins, emitToOrder, emitToRiderUser, emitToUser } from "../../sockets/emitter.js";
 
@@ -175,13 +175,16 @@ export async function assignDeliveryToRider(deliveryId: string, riderId: string,
 
   await syncOrderFromDelivery(delivery, actor, "Rider assigned");
   await emitOrderNotification("RIDER_ASSIGNED", { orderReference: delivery.orderReference });
-  await sendPushToUser(String(rider.userId), {
+  await notifyUser({
+    userId: String(rider.userId),
+    type: "DELIVERY_ASSIGNMENT",
     title: "New delivery assignment",
-    body: `Order ${delivery.orderReference} has been assigned to you.`,
-    url: "/rider/deliveries",
-    tag: `bijou-delivery-assigned-${String(delivery._id)}`,
+    message: `Order ${delivery.orderReference} has been assigned to you.`,
     orderReference: delivery.orderReference,
-    type: "RIDER_ASSIGNED",
+    orderId: String((delivery as any).orderId),
+    actionUrl: "/rider/deliveries",
+    dedupeDiscriminator: `delivery-assigned:${String(delivery._id)}:${String(rider.userId)}`,
+    pushTag: `bijou-delivery-assigned-${String(delivery._id)}`,
   });
   emitToRiderUser(String(rider.userId), "delivery:assigned", { delivery: mapDelivery(delivery) });
   emitToAdmins("delivery:updated", { delivery: mapDelivery(delivery) });
@@ -195,6 +198,7 @@ export async function unassignDelivery(deliveryId: string, actor: { id?: string 
   if ([DELIVERY_STATUSES.DELIVERED, DELIVERY_STATUSES.CANCELLED, DELIVERY_STATUSES.COLLECTED, DELIVERY_STATUSES.OUT_FOR_DELIVERY].includes(delivery.status as any)) {
     throw conflict("Delivery cannot be unassigned in current state");
   }
+  const previousRiderUserId = delivery.riderUserId ? String(delivery.riderUserId) : null;
   delivery.riderId = null;
   delivery.riderUserId = null;
   delivery.status = DELIVERY_STATUSES.PENDING_ASSIGNMENT;
@@ -203,6 +207,19 @@ export async function unassignDelivery(deliveryId: string, actor: { id?: string 
   delivery.statusHistory.push(deliveryHistory(DELIVERY_STATUSES.PENDING_ASSIGNMENT, actor, reason || "Delivery unassigned"));
   await delivery.save();
   await syncOrderFromDelivery(delivery, actor, reason || "Delivery unassigned");
+  if (previousRiderUserId) {
+    await notifyUser({
+      userId: previousRiderUserId,
+      type: "DELIVERY_ASSIGNMENT",
+      title: "Delivery unassigned",
+      message: `Order ${delivery.orderReference} was unassigned from you.${reason ? ` ${reason}` : ""}`,
+      orderReference: delivery.orderReference,
+      orderId: String((delivery as any).orderId),
+      actionUrl: "/rider/deliveries",
+      dedupeDiscriminator: `delivery-unassigned:${String(delivery._id)}:${previousRiderUserId}:${Date.now()}`,
+      pushTag: `bijou-delivery-unassigned-${String(delivery._id)}`,
+    }).catch(() => {});
+  }
   emitToAdmins("delivery:updated", { delivery: mapDelivery(delivery) });
   emitToOrder(delivery.orderReference, "delivery:updated", { delivery: mapDelivery(delivery) });
   return { delivery: mapDelivery(delivery) };

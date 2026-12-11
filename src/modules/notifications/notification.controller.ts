@@ -5,6 +5,7 @@ import { asyncHandler } from "../../utils/async-handler.js";
 import { ok } from "../../utils/response.js";
 import { badRequest } from "../../utils/errors.js";
 import { NotificationModel } from "./notification.model.js";
+import { emitToUser } from "../../sockets/emitter.js";
 
 function mapNotification(doc: any) {
   return {
@@ -14,6 +15,7 @@ function mapNotification(doc: any) {
     title: doc.title,
     message: doc.message,
     orderReference: doc.orderReference ?? null,
+    actionUrl: doc.actionUrl ?? null,
     channel: doc.channel,
     status: doc.status,
     readAt: doc.readAt ? new Date(doc.readAt).toISOString() : null,
@@ -60,7 +62,9 @@ export const markMyNotificationRead = asyncHandler(async (req: Request, res: Res
     { new: true }
   );
   if (!doc) throw badRequest("Notification not found");
-  return ok(res, { notification: mapNotification(doc) });
+  const unreadCount = await NotificationModel.countDocuments({ userId, channel: NOTIFICATION_CHANNELS.IN_APP, readAt: null });
+  emitToUser(userId, "notification:unread_count", { unreadCount });
+  return ok(res, { notification: mapNotification(doc), unreadCount });
 });
 
 export const markAllMyNotificationsRead = asyncHandler(async (req: Request, res: Response) => {
@@ -69,7 +73,8 @@ export const markAllMyNotificationsRead = asyncHandler(async (req: Request, res:
     { userId, channel: NOTIFICATION_CHANNELS.IN_APP, readAt: null },
     { $set: { readAt: new Date() } }
   );
-  return ok(res, { message: "All notifications marked as read" });
+  emitToUser(userId, "notification:unread_count", { unreadCount: 0 });
+  return ok(res, { message: "All notifications marked as read", unreadCount: 0 });
 });
 
 export const getMyNotificationPreferences = asyncHandler(async (req: Request, res: Response) => {

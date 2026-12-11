@@ -1,14 +1,15 @@
 ﻿import mongoose from "mongoose";
-import { NOTIFICATION_CHANNELS, NOTIFICATION_DELIVERY_STATUSES, NOTIFICATION_TYPES } from "@bijou/shared";
+import { NOTIFICATION_CHANNELS, NOTIFICATION_DELIVERY_STATUSES, NOTIFICATION_TYPES, ROLES } from "@bijou/shared";
 import { logger } from "../../config/logger.js";
 import { getEnv } from "../../config/env.js";
 import { NotificationModel } from "./notification.model.js";
 import { getEmailProvider } from "./email.provider.js";
 import { getSmsProvider } from "./sms.provider.js";
 import { buildOrderConfirmationEmail, buildOrderStatusEmail, buildPaymentConfirmationEmail } from "./templates.js";
-import { sendPushToRoles, sendPushToUser } from "./push.service.js";
+import { sendPushToUser } from "./push.service.js";
 import { UserModel } from "../users/user.model.js";
 import { OrderModel } from "../orders/order.model.js";
+import { emitToUser } from "../../sockets/emitter.js";
 
 export type NotificationEvent =
   | "PAYMENT_SUCCESSFUL"
@@ -193,6 +194,7 @@ async function createDedupeRecord(input: {
   message: string;
   orderReference: string | null;
   orderId: string | null;
+  actionUrl?: string | null;
   channel: "IN_APP" | "EMAIL" | "SMS" | "PUSH";
   status: "PENDING" | "SENT" | "FAILED" | "SKIPPED";
   dedupeKey: string;
@@ -207,6 +209,7 @@ async function createDedupeRecord(input: {
       message: input.message,
       orderReference: input.orderReference,
       orderId: input.orderId && mongoose.isValidObjectId(input.orderId) ? input.orderId : null,
+      actionUrl: input.actionUrl ?? null,
       channel: input.channel,
       status: input.status,
       readAt: null,
@@ -219,6 +222,110 @@ async function createDedupeRecord(input: {
     // Duplicate key means already handled.
     if (err?.code === 11000) return null;
     throw err;
+  }
+}
+
+async function emitNotificationSocket(userId: string, notification: any) {
+  try {
+    const unreadCount = await NotificationModel.countDocuments({ userId, channel: NOTIFICATION_CHANNELS.IN_APP, readAt: null });
+    emitToUser(userId, "notification:new", {
+      notification: {
+        id: String(notification._id),
+        type: notification.type,
+        title: notification.title,
+        message: notification.message,
+        orderReference: notification.orderReference ?? null,
+        orderId: notification.orderId ? String(notification.orderId) : null,
+        actionUrl: notification.actionUrl ?? null,
+        readAt: notification.readAt ?? null,
+        createdAt: notification.createdAt,
+      },
+      unreadCount,
+    });
+    emitToUser(userId, "notification:unread_count", { unreadCount });
+  } catch (err) {
+    logger.warn({ err, userId }, "notification.socket_emit_failed");
+  }
+}
+
+async function createInAppForUser(input: {
+  userId: string;
+  type: string;
+  title: string;
+  message: string;
+  orderReference?: string | null;
+  orderId?: string | null;
+  actionUrl?: string | null;
+  dedupeKey: string;
+}) {
+  const doc = await createDedupeRecord({
+    userId: input.userId,
+    type: input.type,
+    title: input.title,
+    message: input.message,
+    orderReference: input.orderReference ?? null,
+    orderId: input.orderId ?? null,
+    actionUrl: input.actionUrl ?? null,
+    channel: NOTIFICATION_CHANNELS.IN_APP,
+    status: NOTIFICATION_DELIVERY_STATUSES.SENT,
+    dedupeKey: input.dedupeKey,
+  });
+  if (doc) await emitNotificationSocket(input.userId, doc);
+  return doc;
+}
+
+async function notifyStaffRoles(input: {
+  roles: string[];
+  type: string;
+  title: string;
+  message: string;
+  orderReference?: string | null;
+  orderId?: string | null;
+  actionUrl: string;
+  dedupeDiscriminator: string;
+  pushTag?: string;
+}) {
+  const users = await UserModel.find({ role: { $in: input.roles }, isActive: true }).select({ _id: 1 }).lean();
+  for (const u of users) {
+    const userId = String((u as any)._id);
+    const inAppDedupe = `inapp:${input.type}:${input.dedupeDiscriminator}:${userId}`;
+    const created = await createInAppForUser({
+      userId,
+      type: input.type,
+      title: input.title,
+      message: input.message,
+      orderReference: input.orderReference ?? null,
+      orderId: input.orderId ?? null,
+      actionUrl: input.actionUrl,
+      dedupeKey: inAppDedupe,
+    });
+    if (!created) continue; // deduped: do not push/sound again
+    const pushDedupe = `push:${input.type}:${input.dedupeDiscriminator}:${userId}`;
+    const pushRecord = await createDedupeRecord({
+      userId,
+      type: input.type,
+      title: input.title,
+      message: input.message,
+      orderReference: input.orderReference ?? null,
+      orderId: input.orderId ?? null,
+      actionUrl: input.actionUrl,
+      channel: NOTIFICATION_CHANNELS.PUSH,
+      status: NOTIFICATION_DELIVERY_STATUSES.PENDING,
+      dedupeKey: pushDedupe,
+    });
+    if (!pushRecord) continue;
+    const r = await sendPushToUser(userId, {
+      title: input.title,
+      body: input.message,
+      url: input.actionUrl,
+      tag: input.pushTag || `bijou-${input.type}-${input.dedupeDiscriminator}-${userId}`,
+      orderReference: input.orderReference ?? undefined,
+      type: input.type,
+    });
+    await NotificationModel.updateOne(
+      { _id: pushRecord._id },
+      { $set: { status: r.sent > 0 ? NOTIFICATION_DELIVERY_STATUSES.SENT : NOTIFICATION_DELIVERY_STATUSES.SKIPPED, failureReason: r.sent > 0 ? null : "No active push subscription" } }
+    );
   }
 }
 
@@ -269,43 +376,57 @@ async function sendSmsForEvent(params: { to: string; message: string }) {
   return smsProvider.send({ to: params.to, body: params.message });
 }
 
-async function sendRolePushDeduped(params: {
-  roles: string[];
+export async function notifyUser(input: {
+  userId: string;
+  type: string;
   title: string;
-  body: string;
-  url: string;
-  tag?: string;
+  message: string;
   orderReference?: string | null;
   orderId?: string | null;
-  type: string;
+  actionUrl: string;
   dedupeDiscriminator: string;
+  pushTag?: string;
+  sendPush?: boolean;
 }) {
-  const dedupeKey = `push:${params.type}:${params.dedupeDiscriminator}:roles:${params.roles.slice().sort().join(",")}`;
-  const record = await createDedupeRecord({
-    userId: null,
-    type: params.type,
-    title: params.title,
-    message: params.body,
-    orderReference: params.orderReference ?? null,
-    orderId: params.orderId ?? null,
+  const inAppDedupe = `inapp:${input.type}:${input.dedupeDiscriminator}:${input.userId}`;
+  const created = await createInAppForUser({
+    userId: input.userId,
+    type: input.type,
+    title: input.title,
+    message: input.message,
+    orderReference: input.orderReference ?? null,
+    orderId: input.orderId ?? null,
+    actionUrl: input.actionUrl,
+    dedupeKey: inAppDedupe,
+  });
+  if (!created || input.sendPush === false) return created;
+  const pushDedupe = `push:${input.type}:${input.dedupeDiscriminator}:${input.userId}`;
+  const pushRecord = await createDedupeRecord({
+    userId: input.userId,
+    type: input.type,
+    title: input.title,
+    message: input.message,
+    orderReference: input.orderReference ?? null,
+    orderId: input.orderId ?? null,
+    actionUrl: input.actionUrl,
     channel: NOTIFICATION_CHANNELS.PUSH,
     status: NOTIFICATION_DELIVERY_STATUSES.PENDING,
-    dedupeKey,
+    dedupeKey: pushDedupe,
   });
-  if (!record) return { sent: 0, failed: 0, skipped: 0 };
-  const result = await sendPushToRoles(params.roles, {
-    title: params.title,
-    body: params.body,
-    url: params.url,
-    tag: params.tag,
-    orderReference: params.orderReference ?? undefined,
-    type: params.type,
+  if (!pushRecord) return created;
+  const r = await sendPushToUser(input.userId, {
+    title: input.title,
+    body: input.message,
+    url: input.actionUrl,
+    tag: input.pushTag || `bijou-${input.type}-${input.dedupeDiscriminator}-${input.userId}`,
+    orderReference: input.orderReference ?? undefined,
+    type: input.type,
   });
   await NotificationModel.updateOne(
-    { _id: record._id },
-    { $set: { status: result.sent > 0 ? NOTIFICATION_DELIVERY_STATUSES.SENT : NOTIFICATION_DELIVERY_STATUSES.SKIPPED, failureReason: result.sent > 0 ? null : "No active push subscriptions" } }
+    { _id: pushRecord._id },
+    { $set: { status: r.sent > 0 ? NOTIFICATION_DELIVERY_STATUSES.SENT : NOTIFICATION_DELIVERY_STATUSES.SKIPPED, failureReason: r.sent > 0 ? null : "No active push subscription" } }
   );
-  return result;
+  return created;
 }
 
 export async function emitOrderNotification(event: NotificationEvent, payload: EventPayload) {
@@ -334,15 +455,14 @@ export async function emitOrderNotification(event: NotificationEvent, payload: E
     // In-app notification (only when we have a user account).
     if (userId) {
       const inAppDedupe = `inapp:${config.type}:${dedupeDiscriminator}:${userId}`;
-      const inApp = await createDedupeRecord({
+      const inApp = await createInAppForUser({
         userId,
         type: config.type,
         title: config.title,
         message,
         orderReference: payload.orderReference,
         orderId,
-        channel: NOTIFICATION_CHANNELS.IN_APP,
-        status: NOTIFICATION_DELIVERY_STATUSES.SENT,
+        actionUrl: `/tracking/${encodeURIComponent(payload.orderReference)}`,
         dedupeKey: inAppDedupe,
       });
       if (inApp) {
@@ -424,6 +544,7 @@ export async function emitOrderNotification(event: NotificationEvent, payload: E
         message,
         orderReference: payload.orderReference,
         orderId,
+        actionUrl: `/tracking/${encodeURIComponent(payload.orderReference)}`,
         channel: "PUSH" as any,
         status: NOTIFICATION_DELIVERY_STATUSES.PENDING,
         dedupeKey: pushDedupe,
@@ -437,56 +558,79 @@ export async function emitOrderNotification(event: NotificationEvent, payload: E
       }
     }
 
-    // Staff push for key operational events.
+    // Staff in-app + push notifications (per user, deduped, real-time via socket).
     const adminOrderUrl = payload.orderReference ? `/admin/orders?ref=${encodeURIComponent(payload.orderReference)}` : "/admin/orders";
+    const kitchenUrl = payload.orderReference ? `/admin/kitchen?ref=${encodeURIComponent(payload.orderReference)}` : "/admin/kitchen";
+
     if (event === "ORDER_RECEIVED") {
-      await sendRolePushDeduped({
-        roles: ["ADMIN", "MANAGER"],
+      await notifyStaffRoles({
+        roles: [ROLES.ADMIN, ROLES.MANAGER],
+        type: config.type,
         title: "New order received",
-        body: `Order ${payload.orderReference} was received and is awaiting payment/confirmation.`,
-        dedupeDiscriminator,
+        message: `Order ${payload.orderReference} was received and is awaiting payment/confirmation.`,
         orderReference: payload.orderReference,
         orderId,
-        type: config.type,
-        url: adminOrderUrl,
-        tag: pushTag,
-      });
-      await sendRolePushDeduped({
-        roles: ["KITCHEN", "ADMIN"],
-        title: "New order for kitchen",
-        body: `Order ${payload.orderReference} has been placed. Watch for payment confirmation before preparation.`,
+        actionUrl: adminOrderUrl,
         dedupeDiscriminator,
-        orderReference: payload.orderReference,
-        orderId,
-        type: config.type,
-        url: "/admin/kitchen",
-        tag: `${pushTag}:kitchen`,
+        pushTag: `${pushTag}:admin`,
       });
+      // IMPORTANT: do NOT notify kitchen as "ready for preparation" before admin confirms/dispatches.
     }
+
     if (event === "PAYMENT_SUCCESSFUL") {
-      await sendRolePushDeduped({
-        roles: ["ADMIN", "MANAGER", "KITCHEN"],
+      await notifyStaffRoles({
+        roles: [ROLES.ADMIN, ROLES.MANAGER],
+        type: config.type,
         title: "Payment confirmed",
-        body: `Order ${payload.orderReference} payment was confirmed.`,
-        dedupeDiscriminator,
+        message: `Order ${payload.orderReference} payment was confirmed. Review and confirm it for kitchen preparation.`,
         orderReference: payload.orderReference,
         orderId,
-        type: config.type,
-        url: adminOrderUrl,
-        tag: `${pushTag}:paid`,
+        actionUrl: adminOrderUrl,
+        dedupeDiscriminator,
+        pushTag: `${pushTag}:paid-admin`,
       });
     }
-    if (event === "ORDER_CANCELLED" || event === "DELIVERY_FAILED") {
-      await sendRolePushDeduped({
-        roles: ["ADMIN", "MANAGER", "KITCHEN"],
-        title: event === "ORDER_CANCELLED" ? "Order cancelled" : "Delivery failed",
-        body: `Order ${payload.orderReference}: ${message}`,
-        dedupeDiscriminator,
+
+    if (event === "ORDER_CONFIRMED") {
+      // Admin confirmed and dispatched to kitchen — this is the kitchen "new order" trigger.
+      await notifyStaffRoles({
+        roles: [ROLES.KITCHEN_STAFF, ROLES.ADMIN, ROLES.MANAGER],
+        type: NOTIFICATION_TYPES.KITCHEN_ORDER_NEW,
+        title: "New Order Received",
+        message: `Order ${payload.orderReference} has been confirmed by Admin and is ready for kitchen preparation.`,
         orderReference: payload.orderReference,
         orderId,
+        actionUrl: kitchenUrl,
+        dedupeDiscriminator: `${orderId}:kitchen-confirmed`,
+        pushTag: `bijou-kitchen-new-${payload.orderReference}`,
+      });
+    }
+
+    if (event === "ORDER_PREPARING" || event === "READY_FOR_PICKUP" || event === "OUT_FOR_DELIVERY" || event === "ORDER_DELIVERED") {
+      await notifyStaffRoles({
+        roles: [ROLES.ADMIN, ROLES.MANAGER],
         type: config.type,
-        url: adminOrderUrl,
-        tag: `${pushTag}:alert`,
+        title: config.title,
+        message: `Order ${payload.orderReference}: ${config.title}.`,
+        orderReference: payload.orderReference,
+        orderId,
+        actionUrl: adminOrderUrl,
+        dedupeDiscriminator,
+        pushTag: `${pushTag}:staff`,
+      });
+    }
+
+    if (event === "ORDER_CANCELLED" || event === "DELIVERY_FAILED") {
+      await notifyStaffRoles({
+        roles: [ROLES.ADMIN, ROLES.MANAGER, ROLES.KITCHEN_STAFF],
+        type: config.type,
+        title: event === "ORDER_CANCELLED" ? "Order cancelled" : "Delivery failed",
+        message: `Order ${payload.orderReference}: ${message}`,
+        orderReference: payload.orderReference,
+        orderId,
+        actionUrl: adminOrderUrl,
+        dedupeDiscriminator,
+        pushTag: `${pushTag}:alert`,
       });
     }
 
