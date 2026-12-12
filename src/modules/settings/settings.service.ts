@@ -15,6 +15,7 @@ const DEFAULTS = {
   announcements: { enabled: true, message: "Free coffee, join our first 1000." },
   dispatch: { autoAssignEnabled: false, offerExpirySeconds: 120, maxActiveDeliveriesPerRider: 1 },
   reservations: { enabled: true, maxPartySize: 12, defaultDurationMinutes: 90, minLeadMinutes: 60, maxAdvanceDays: 60, dailyCapacity: 40, slotIntervalMinutes: 30 },
+  orderConfirmation: { mode: "MANUAL" as "AUTOMATIC" | "MANUAL" },
 };
 
 const openingHourSchema = z.object({
@@ -71,6 +72,9 @@ const updateSettingsSchema = z.object({
     maxAdvanceDays: z.number().int().min(1).max(365).optional(),
     dailyCapacity: z.number().int().min(1).max(1000).optional(),
     slotIntervalMinutes: z.number().int().min(5).max(120).optional(),
+  }).partial().optional(),
+  orderConfirmation: z.object({
+    mode: z.enum(["AUTOMATIC", "MANUAL"]).optional(),
   }).partial().optional(),
 }).strict();
 

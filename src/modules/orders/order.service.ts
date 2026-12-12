@@ -17,12 +17,13 @@ import { ProductModel } from "../products/product.model.js";
 import { CategoryModel } from "../categories/category.model.js";
 import { EventModel, type EventDocument } from "../events/event.model.js";
 import { BusinessSettingsModel } from "../settings/business-settings.model.js";
+import { getSettings } from "../settings/settings.service.js";
 import { DeliveryModel } from "../deliveries/delivery.model.js";
 import { RiderModel } from "../riders/rider.model.js";
 import { UserModel } from "../users/user.model.js";
 import { initializeTransaction, verifyTransaction } from "../payments/paystack.service.js";
 import { OrderModel, type OrderDocument } from "./order.model.js";
-import { emitOrderNotification } from "../notifications/notification.service.js";
+import { emitOrderNotification, notifyStaffRoles } from "../notifications/notification.service.js";
 import { ensureDeliveryForOrder, getDeliveryTrackingForOrder } from "../deliveries/delivery.service.js";
 import { finalizePromotionForPaymentReference, findBestAutomaticPromotion, releasePromotionForPaymentReference, reservePromotionForCheckout, validatePromotionForPricing } from "../promotions/promotion.service.js";
 
@@ -886,13 +887,17 @@ export async function applyPaymentVerification(reference: string) {
     failureReason: getPaymentFailureReason(nextPaymentStatus, verification.gatewayResponse),
   };
 
+  let autoConfirmedAndDispatched = false;
+  let manualConfirmationRequired = false;
+
   if (nextPaymentStatus === PAYMENT_STATUSES.SUCCESS) {
     syncCurrentPaymentFromAttempt(order, effectiveAttempt);
     order.payment.status = PAYMENT_STATUSES.SUCCESS;
     order.payment.paidAt = verification.paidAt ? new Date(verification.paidAt) : (order.payment.paidAt ?? verifiedAt);
     order.payment.lastVerifiedAt = verifiedAt;
     if (order.orderStatus === ORDER_STATUSES.PENDING_PAYMENT) {
-      order.orderStatus = ORDER_STATUSES.AWAITING_CONFIRMATION;
+      const { settings } = await getSettings();
+      const mode = (settings as any)?.orderConfirmation?.mode === "AUTOMATIC" ? "AUTOMATIC" : "MANUAL";
       order.statusHistory.push({
         status: ORDER_STATUSES.AWAITING_CONFIRMATION,
         note: "Payment verified via Paystack",
@@ -900,6 +905,27 @@ export async function applyPaymentVerification(reference: string) {
         actorId: null as any,
         createdAt: verifiedAt,
       });
+      if (mode === "AUTOMATIC") {
+        order.orderStatus = ORDER_STATUSES.CONFIRMED;
+        order.statusHistory.push({
+          status: ORDER_STATUSES.CONFIRMED,
+          note: "Order automatically confirmed after successful Paystack verification",
+          actorRole: "SYSTEM",
+          actorId: null as any,
+          createdAt: verifiedAt,
+        });
+        order.statusHistory.push({
+          status: ORDER_STATUSES.CONFIRMED,
+          note: "Dispatched to kitchen (automatic confirmation)",
+          actorRole: "SYSTEM",
+          actorId: null as any,
+          createdAt: verifiedAt,
+        });
+        autoConfirmedAndDispatched = true;
+      } else {
+        order.orderStatus = ORDER_STATUSES.AWAITING_CONFIRMATION;
+        manualConfirmationRequired = true;
+      }
     } else if (order.orderStatus === ORDER_STATUSES.CANCELLED) {
       order.statusHistory.push({
         status: ORDER_STATUSES.CANCELLED,
@@ -928,7 +954,16 @@ export async function applyPaymentVerification(reference: string) {
   await order.save();
   if (nextPaymentStatus === PAYMENT_STATUSES.SUCCESS) {
     try { await finalizePromotionForPaymentReference(reference); } catch { /* best effort */ }
-    await emitOrderNotification("PAYMENT_SUCCESSFUL", { orderReference: order.reference, userId: order.userId?.toString() ?? null, phone: order.customer.phone, email: order.customer.email });
+    if (autoConfirmedAndDispatched) {
+      // Auto mode: order is confirmed and dispatched to kitchen now.
+      await emitOrderNotification("ORDER_CONFIRMED", { orderReference: order.reference, userId: order.userId?.toString() ?? null, phone: order.customer.phone, email: order.customer.email, reason: "AUTO_CONFIRMED_PAYSTACK" });
+    } else if (manualConfirmationRequired) {
+      // Manual mode: paid but awaiting admin confirmation; do not dispatch to kitchen.
+      await emitOrderNotification("PAYMENT_SUCCESSFUL", { orderReference: order.reference, userId: order.userId?.toString() ?? null, phone: order.customer.phone, email: order.customer.email, reason: "AWAITING_ADMIN_CONFIRMATION" });
+    } else {
+      // Payment verified for an order not in PENDING_PAYMENT (idempotent/replay). Preserve prior behavior.
+      await emitOrderNotification("PAYMENT_SUCCESSFUL", { orderReference: order.reference, userId: order.userId?.toString() ?? null, phone: order.customer.phone, email: order.customer.email, reason: null });
+    }
   } else if (nextPaymentStatus === PAYMENT_STATUSES.FAILED) {
     try { await releasePromotionForPaymentReference(reference, "PAYMENT_FAILED"); } catch { /* best effort */ }
     await emitOrderNotification("PAYMENT_FAILED", { orderReference: order.reference, userId: order.userId?.toString() ?? null, phone: order.customer.phone, email: order.customer.email });
@@ -1524,17 +1559,22 @@ export async function updateOrderStatus(reference: string, status: OrderStatus, 
     throw badRequest("A reason is required when cancelling or marking delivery failed");
   }
 
-  doc.orderStatus = status;
-  doc.statusHistory.push({
+  const previousStatus = doc.orderStatus;
+  const historyEntry = {
     status,
     note: note?.trim() || null,
     actorRole: actor.role,
     actorId: actor.id as any,
     createdAt: new Date(),
-  });
-  await doc.save();
-  if (status === ORDER_STATUSES.READY_FOR_PICKUP && doc.fulfilmentType === FULFILMENT_TYPES.DELIVERY) {
-    try { await ensureDeliveryForOrder(String(doc._id), { id: actor.id, role: actor.role }); } catch {}
+  };
+  const updated = await OrderModel.findOneAndUpdate(
+    { _id: doc._id, orderStatus: previousStatus },
+    { $set: { orderStatus: status }, $push: { statusHistory: historyEntry } },
+    { new: true }
+  );
+  if (!updated) throw conflict("Order status changed. Please refresh and try again.");
+  if (status === ORDER_STATUSES.READY_FOR_PICKUP && updated.fulfilmentType === FULFILMENT_TYPES.DELIVERY) {
+    try { await ensureDeliveryForOrder(String(updated._id), { id: actor.id, role: actor.role }); } catch {}
   }
   const notificationMap: Partial<Record<OrderStatus, "ORDER_CONFIRMED" | "ORDER_PREPARING" | "READY_FOR_PICKUP" | "RIDER_ASSIGNED" | "OUT_FOR_DELIVERY" | "ORDER_DELIVERED" | "ORDER_CANCELLED" | "DELIVERY_FAILED">> = {
     [ORDER_STATUSES.CONFIRMED]: "ORDER_CONFIRMED",
@@ -1548,8 +1588,8 @@ export async function updateOrderStatus(reference: string, status: OrderStatus, 
     [ORDER_STATUSES.DELIVERY_FAILED]: "DELIVERY_FAILED",
   };
   const evt = notificationMap[status];
-  if (evt) await emitOrderNotification(evt, { orderReference: doc.reference, userId: doc.userId?.toString() ?? null, phone: doc.customer.phone, email: doc.customer.email, reason: note?.trim() || null });
-  return { order: mapOrder(doc) };
+  if (evt) await emitOrderNotification(evt, { orderReference: updated.reference, userId: updated.userId?.toString() ?? null, phone: updated.customer.phone, email: updated.customer.email, reason: note?.trim() || null });
+  return { order: mapOrder(updated) };
 }
 
 export async function kitchenUpdateOrderStatus(reference: string, status: OrderStatus, actor: { id: string; role: string }, note?: string) {
@@ -1562,8 +1602,8 @@ export async function kitchenUpdateOrderStatus(reference: string, status: OrderS
 }
 
 export async function kitchenListOrders() {
+  // Kitchen must only receive officially confirmed/dispatched orders.
   const statuses = [
-    ORDER_STATUSES.AWAITING_CONFIRMATION,
     ORDER_STATUSES.CONFIRMED,
     ORDER_STATUSES.PREPARING,
     ORDER_STATUSES.READY_FOR_COLLECTION,

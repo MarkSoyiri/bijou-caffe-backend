@@ -49,6 +49,9 @@ export interface BusinessSettingsDoc {
     dailyCapacity: number;
     slotIntervalMinutes: number;
   };
+  orderConfirmation: {
+    mode: "AUTOMATIC" | "MANUAL";
+  };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -116,6 +119,9 @@ const businessSettingsSchema = new Schema<BusinessSettingsDoc>(
       maxAdvanceDays: { type: Number, default: 60 },
       dailyCapacity: { type: Number, default: 40 },
       slotIntervalMinutes: { type: Number, default: 30 },
+    },
+    orderConfirmation: {
+      mode: { type: String, enum: ["AUTOMATIC", "MANUAL"], default: "MANUAL" },
     },
   },
   { timestamps: true },

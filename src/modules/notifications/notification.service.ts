@@ -58,8 +58,10 @@ function getEventConfig(event: NotificationEvent, fulfilmentType?: string): Even
     },
     PAYMENT_SUCCESSFUL: {
       type: NOTIFICATION_TYPES.PAYMENT_SUCCESS,
-      title: "Your order is confirmed!",
-      message: ({ orderReference }) => `Your payment for order ${orderReference} was successful and your order is now confirmed. We’re getting everything ready for you!`,
+      title: "Payment received",
+      message: ({ orderReference, reason }) => reason === "AWAITING_ADMIN_CONFIRMATION"
+        ? `Your payment for order ${orderReference} was successful. Your order is now awaiting confirmation from our team.`
+        : `Your payment for order ${orderReference} was successful and your order is now confirmed. We're getting everything ready for you!`,
       email: "PAYMENT_CONFIRMATION",
       sms: false,
       customerFacing: true,
@@ -274,7 +276,7 @@ async function createInAppForUser(input: {
   return doc;
 }
 
-async function notifyStaffRoles(input: {
+export async function notifyStaffRoles(input: {
   roles: string[];
   type: string;
   title: string;
@@ -592,12 +594,15 @@ export async function emitOrderNotification(event: NotificationEvent, payload: E
     }
 
     if (event === "ORDER_CONFIRMED") {
-      // Admin confirmed and dispatched to kitchen — this is the kitchen "new order" trigger.
+      // Confirmed and dispatched to kitchen - this is the kitchen "new order" trigger.
+      const autoConfirmed = payload.reason === "AUTO_CONFIRMED_PAYSTACK";
       await notifyStaffRoles({
         roles: [ROLES.KITCHEN_STAFF, ROLES.ADMIN, ROLES.MANAGER],
         type: NOTIFICATION_TYPES.KITCHEN_ORDER_NEW,
         title: "New Order Received",
-        message: `Order ${payload.orderReference} has been confirmed by Admin and is ready for kitchen preparation.`,
+        message: autoConfirmed
+          ? `Order ${payload.orderReference} was automatically confirmed after Paystack verification and is ready for kitchen preparation.`
+          : `Order ${payload.orderReference} has been confirmed by Admin and is ready for kitchen preparation.`,
         orderReference: payload.orderReference,
         orderId,
         actionUrl: kitchenUrl,
@@ -617,6 +622,20 @@ export async function emitOrderNotification(event: NotificationEvent, payload: E
         actionUrl: adminOrderUrl,
         dedupeDiscriminator,
         pushTag: `${pushTag}:staff`,
+      });
+    }
+
+    if (event === "PAYMENT_FAILED" || event === "ORDER_CANCELLED" || event === "DELIVERY_FAILED") {
+      await notifyStaffRoles({
+        roles: [ROLES.ADMIN, ROLES.MANAGER],
+        type: config.type,
+        title: event === "PAYMENT_FAILED" ? "Payment failed" : event === "ORDER_CANCELLED" ? "Order cancelled" : "Delivery failed",
+        message: `Order ${payload.orderReference}: ${event === "PAYMENT_FAILED" ? "payment failed or was not completed." : event === "ORDER_CANCELLED" ? "order was cancelled." : "delivery failed."}`,
+        orderReference: payload.orderReference,
+        orderId,
+        actionUrl: adminOrderUrl,
+        dedupeDiscriminator,
+        pushTag: `${pushTag}:staff-alert`,
       });
     }
 
