@@ -324,9 +324,18 @@ export async function notifyStaffRoles(input: {
       orderReference: input.orderReference ?? undefined,
       type: input.type,
     });
+    const failureReason = r.sent > 0
+      ? null
+      : (r as any).reason === "not_configured"
+        ? "Push not configured on server"
+        : (r as any).reason === "no_active_subscriptions"
+          ? "No active push subscription for recipient"
+          : r.failed > 0
+            ? "Push delivery failed"
+            : "No active push subscription";
     await NotificationModel.updateOne(
       { _id: pushRecord._id },
-      { $set: { status: r.sent > 0 ? NOTIFICATION_DELIVERY_STATUSES.SENT : NOTIFICATION_DELIVERY_STATUSES.SKIPPED, failureReason: r.sent > 0 ? null : "No active push subscription" } }
+      { $set: { status: r.sent > 0 ? NOTIFICATION_DELIVERY_STATUSES.SENT : (r.failed > 0 ? NOTIFICATION_DELIVERY_STATUSES.FAILED : NOTIFICATION_DELIVERY_STATUSES.SKIPPED), failureReason } }
     );
   }
 }
@@ -424,9 +433,18 @@ export async function notifyUser(input: {
     orderReference: input.orderReference ?? undefined,
     type: input.type,
   });
+  const failureReason = r.sent > 0
+    ? null
+    : (r as any).reason === "not_configured"
+      ? "Push not configured on server"
+      : (r as any).reason === "no_active_subscriptions"
+        ? "No active push subscription for recipient"
+        : r.failed > 0
+          ? "Push delivery failed"
+          : "No active push subscription";
   await NotificationModel.updateOne(
     { _id: pushRecord._id },
-    { $set: { status: r.sent > 0 ? NOTIFICATION_DELIVERY_STATUSES.SENT : NOTIFICATION_DELIVERY_STATUSES.SKIPPED, failureReason: r.sent > 0 ? null : "No active push subscription" } }
+    { $set: { status: r.sent > 0 ? NOTIFICATION_DELIVERY_STATUSES.SENT : (r.failed > 0 ? NOTIFICATION_DELIVERY_STATUSES.FAILED : NOTIFICATION_DELIVERY_STATUSES.SKIPPED), failureReason } }
   );
   return created;
 }
@@ -553,9 +571,18 @@ export async function emitOrderNotification(event: NotificationEvent, payload: E
       });
       if (pushRecord) {
         const r = await sendPushToUser(userId, { title: config.title, body: message, url: pushUrl, tag: pushTag, orderReference: payload.orderReference, type: config.type });
+        const failureReason = r.sent > 0
+          ? null
+          : (r as any).reason === "not_configured"
+            ? "Push not configured on server"
+            : (r as any).reason === "no_active_subscriptions"
+              ? "No active push subscription for recipient"
+              : r.failed > 0
+                ? "Push delivery failed"
+                : "No active push subscription";
         await NotificationModel.updateOne(
           { _id: pushRecord._id },
-          { $set: { status: r.sent > 0 ? NOTIFICATION_DELIVERY_STATUSES.SENT : NOTIFICATION_DELIVERY_STATUSES.SKIPPED, failureReason: r.sent > 0 ? null : "No active push subscription" } }
+          { $set: { status: r.sent > 0 ? NOTIFICATION_DELIVERY_STATUSES.SENT : (r.failed > 0 ? NOTIFICATION_DELIVERY_STATUSES.FAILED : NOTIFICATION_DELIVERY_STATUSES.SKIPPED), failureReason } }
         );
       }
     }

@@ -95,9 +95,13 @@ export async function getPushSubscriptionStatus(userId: string) {
 }
 
 async function sendToSubscription(sub: any, payload: PushPayload) {
-  if (!configureVapid()) return { ok: false as const, skipped: true as const, reason: "not_configured" };
+  if (!configureVapid()) {
+    logger.warn({ userId: String(sub.userId || ""), type: payload.type || null }, "push.send_skipped_not_configured");
+    return { ok: false as const, skipped: true as const, reason: "not_configured" as const };
+  }
+  const endpointHost = safeEndpointHost(sub.endpoint);
   try {
-    await webpush.sendNotification(
+    const response = await webpush.sendNotification(
       {
         endpoint: sub.endpoint,
         expirationTime: sub.expirationTime ? new Date(sub.expirationTime).getTime() : null,
@@ -110,7 +114,16 @@ async function sendToSubscription(sub: any, payload: PushPayload) {
       { _id: sub._id },
       { $set: { lastSuccessAt: new Date(), lastFailureAt: null, failureReason: null, lastSeenAt: new Date(), status: "ACTIVE" } }
     );
-    return { ok: true as const };
+    logger.info({
+      event: "push.send_ok",
+      type: payload.type || null,
+      userId: String(sub.userId || ""),
+      role: sub.role || null,
+      subscriptionId: String(sub._id),
+      endpointHost,
+      statusCode: (response as any)?.statusCode ?? null,
+    }, "push.send_ok");
+    return { ok: true as const, statusCode: (response as any)?.statusCode ?? null };
   } catch (err: any) {
     const statusCode = err?.statusCode ?? err?.status ?? null;
     const message = String(err?.body || err?.message || "Push delivery failed").slice(0, 300);
@@ -120,13 +133,24 @@ async function sendToSubscription(sub: any, payload: PushPayload) {
       {
         $set: {
           lastFailureAt: new Date(),
-          failureReason: gone ? `Expired/unsubscribed (${statusCode})` : message,
+          failureReason: gone ? `Expired/unsubscribed (${statusCode})` : `${statusCode ?? "ERR"}: ${message}`.slice(0, 300),
           status: gone ? "INACTIVE" : "ACTIVE",
+          lastSeenAt: new Date(),
         },
       }
     );
-    logger.warn({ statusCode, gone, userId: String(sub.userId || ""), endpointHost: safeEndpointHost(sub.endpoint) }, "push.send_failed");
-    return { ok: false as const, gone };
+    logger.warn({
+      event: "push.send_failed",
+      type: payload.type || null,
+      userId: String(sub.userId || ""),
+      role: sub.role || null,
+      subscriptionId: String(sub._id),
+      endpointHost,
+      statusCode,
+      gone,
+      reason: gone ? "expired_or_unsubscribed" : "delivery_failed",
+    }, "push.send_failed");
+    return { ok: false as const, gone, statusCode, reason: message };
   }
 }
 
@@ -136,11 +160,17 @@ function safeEndpointHost(endpoint: string) {
 
 export async function sendPushToUserIds(userIds: string[], payload: PushPayload) {
   const unique = Array.from(new Set(userIds.filter(Boolean).map(String)));
-  if (unique.length === 0) return { sent: 0, failed: 0, skipped: 0 };
-  if (!isPushConfigured()) return { sent: 0, failed: 0, skipped: unique.length };
+  if (unique.length === 0) return { sent: 0, failed: 0, skipped: 0, reason: "no_recipients" as const };
+  if (!isPushConfigured()) {
+    logger.warn({ event: "push.send_skipped", type: payload.type || null, recipientCount: unique.length, reason: "not_configured" }, "push.send_skipped");
+    return { sent: 0, failed: 0, skipped: unique.length, reason: "not_configured" as const };
+  }
 
   const subs = await PushSubscriptionModel.find({ userId: { $in: unique }, status: "ACTIVE" }).lean();
-  if (subs.length === 0) return { sent: 0, failed: 0, skipped: 0 };
+  if (subs.length === 0) {
+    logger.info({ event: "push.send_skipped", type: payload.type || null, recipientCount: unique.length, reason: "no_active_subscriptions" }, "push.send_skipped");
+    return { sent: 0, failed: 0, skipped: unique.length, reason: "no_active_subscriptions" as const };
+  }
 
   let sent = 0;
   let failed = 0;
@@ -149,12 +179,13 @@ export async function sendPushToUserIds(userIds: string[], payload: PushPayload)
     if (res.ok) sent += 1;
     else if (!("skipped" in res)) failed += 1;
   }
-  return { sent, failed, skipped: 0 };
+  logger.info({ event: "push.send_summary", type: payload.type || null, recipientCount: unique.length, subscriptionCount: subs.length, sent, failed }, "push.send_summary");
+  return { sent, failed, skipped: 0, reason: null as null };
 }
 
 export async function sendPushToRoles(roles: string[], payload: PushPayload) {
-  if (!isPushConfigured()) return { sent: 0, failed: 0, skipped: 0 };
-  const users = await UserModel.find({ role: { $in: roles }, accountStatus: "ACTIVE" }).select({ _id: 1 }).lean();
+  if (!isPushConfigured()) return { sent: 0, failed: 0, skipped: 0, reason: "not_configured" as const };
+  const users = await UserModel.find({ role: { $in: roles }, isActive: true }).select({ _id: 1 }).lean();
   const ids = users.map((u: any) => String(u._id));
   return sendPushToUserIds(ids, payload);
 }
